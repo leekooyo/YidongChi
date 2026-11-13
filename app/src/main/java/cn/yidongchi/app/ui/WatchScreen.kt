@@ -25,8 +25,7 @@ import cn.yidongchi.core.*
         item {Section("我的自选 · ${state.watches.size}") {SearchBox(state,onOpen)}}
         item {Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){groups.forEach {g->FilterChip(state.group==g,{state.group=g;state.store.put("group",g)},label={Text(g)})}}}
         item {Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("全部","临界附近","近期异动","数据待核实").forEach {f->FilterChip(state.filter==f,{state.filter=f},label={Text(f)})};TextButton(onClick={state.sort=when(state.sort){"置顶"->"名称";"名称"->"临界距离";else->"置顶"};state.store.put("sort",state.sort)}){Text("排序：${state.sort}")}}}
-        if(state.filter=="数据待核实")item {Pill("待核实",Amber)}
-        if(list.isEmpty())item {Panel {Icon(Icons.Outlined.StarOutline,null);Text(if(state.watches.isEmpty())"先关注一只股票" else "当前筛选下没有股票",fontSize=20.sp,fontWeight=FontWeight.Bold);OutlinedButton(onClick={onOpen("sh600000")}){Text("查看浦发银行")}}}
+        if(list.isEmpty())item {Panel {Icon(Icons.Outlined.StarOutline,null);Text(if(state.watches.isEmpty())"先关注一只股票" else "当前筛选下没有股票",fontSize=20.sp,fontWeight=FontWeight.Bold)}}
         items(list,key={it.symbol}) {w->
             val s=state.snapshots[w.symbol]
             Panel(Modifier.clickable {onOpen(w.symbol)}) {

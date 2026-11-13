@@ -1,5 +1,6 @@
 package cn.yidongchi.app.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -28,26 +29,24 @@ internal fun rgb(value:Int)=Color(0xFF000000.toInt() or value)
 
 @Composable
 internal fun AcrylicTheme(appearance:AcrylicAppearance,content:@Composable ()->Unit) {
-    if(appearance.preset==AcrylicPreset.Original) {
-        content()
-        return
-    }
+    val enabled=appearance.preset!=AcrylicPreset.Original
     val palette=appearance.palette
     val highlight=lerp(rgb(palette.secondary),Color.White,.74f)
-    val colors=darkColorScheme(
+    val colors=if(!enabled)MaterialTheme.colorScheme else darkColorScheme(
         primary=highlight,
         onPrimary=Color(0xFF13192C),
         secondaryContainer=lerp(Color(0xFF262C43),rgb(palette.secondary),.21f),
         onSecondaryContainer=Color.White,
         background=Color(0xFF10182C),
-        surface=Color(0xFF181E33),
+        surface=lerp(acrylicBase(appearance.preset),rgb(palette.secondary),.12f),
+        surfaceContainerHigh=lerp(acrylicBase(appearance.preset),rgb(palette.secondary),.16f),
         onSurface=Color(0xFFF8F9FF),
         onSurfaceVariant=Color(0xFFD8DDEF),
         outline=Color(0xFFAAB5CF),
         outlineVariant=Color(0xFF64708B),
         error=Color(0xFFFFB3AD)
     )
-    CompositionLocalProvider(LocalAcrylic provides appearance,LocalContentColor provides colors.onSurface) {
+    CompositionLocalProvider(LocalAcrylic provides appearance.takeIf{enabled},LocalContentColor provides colors.onSurface) {
         MaterialTheme(colorScheme=colors,content=content)
     }
 }
@@ -59,7 +58,7 @@ private fun backdropTint(value:Int):Color {
 
 internal fun Modifier.acrylicBackdrop(appearance:AcrylicAppearance)=drawWithCache {
     val palette=appearance.palette
-    val base=if(appearance.preset==AcrylicPreset.Colorful)Color(0xFF151334) else Color(0xFF081827)
+    val base=acrylicBase(appearance.preset)
     val radius=size.maxDimension*.72f
     val warm=Brush.radialGradient(listOf(backdropTint(palette.primary),Color.Transparent),
         center=Offset(size.width*.04f,0f),radius=radius)
@@ -80,7 +79,15 @@ internal fun AcrylicPanel(
 ) {
     val appearance=LocalAcrylic.current
     if(appearance==null) {
-        Panel(modifier,content)
+        Surface(
+            modifier.fillMaxWidth(),
+            shape=RoundedCornerShape(16.dp),
+            color=MaterialTheme.colorScheme.surface,
+            border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant),
+            shadowElevation=1.dp
+        ) {
+            Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp),content=content)
+        }
         return
     }
     val shape=RoundedCornerShape(if(prominent)24.dp else 18.dp)
@@ -89,8 +96,15 @@ internal fun AcrylicPanel(
     val secondary=rgb(palette.secondary)
     val vivid=appearance.preset==AcrylicPreset.Colorful
     val glass=palette.opacity.coerceIn(30,75)/100f
-    val base=if(vivid)Color(0xFF151735) else Color(0xFF0A2030)
-    val tertiary=if(vivid)Color(0xFF873AFF) else Color(0xFF59788A)
+    val base=acrylicBase(appearance.preset)
+    val tertiary=when(appearance.preset) {
+        AcrylicPreset.Colorful -> Color(0xFF873AFF)
+        AcrylicPreset.Rose -> Color(0xFFA45183)
+        AcrylicPreset.Mint -> Color(0xFF389B85)
+        AcrylicPreset.Violet -> Color(0xFF774CB6)
+        AcrylicPreset.Amber -> Color(0xFFAD6735)
+        else -> Color(0xFF59788A)
+    }
     val edge=Brush.linearGradient(listOf(Color.White.copy(alpha=if(prominent).65f else .30f),
         secondary.copy(alpha=.38f),Color.White.copy(alpha=.16f)))
     val fill=if(prominent)Brush.linearGradient(listOf(
@@ -114,4 +128,14 @@ internal fun AcrylicPanel(
         verticalArrangement=Arrangement.spacedBy(8.dp),
         content=content
     )
+}
+
+
+private fun acrylicBase(preset:AcrylicPreset)=when(preset) {
+    AcrylicPreset.Colorful -> Color(0xFF151334)
+    AcrylicPreset.Rose -> Color(0xFF261526)
+    AcrylicPreset.Mint -> Color(0xFF0A2329)
+    AcrylicPreset.Violet -> Color(0xFF1B1530)
+    AcrylicPreset.Amber -> Color(0xFF261B18)
+    else -> Color(0xFF081827)
 }

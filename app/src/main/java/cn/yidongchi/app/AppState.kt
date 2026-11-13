@@ -68,7 +68,7 @@ class AppState @JvmOverloads constructor(
                 poolBatch=loaded.first?:loaded.second
                 poolProgress=CloseProgress(if(loaded.second!=null)"有未完成更新"else "",loaded.second)
             }catch(e:CancellationException){throw e}
-            catch(e:Exception){poolError="缓存导入未完成：${e.message}；更新时会继续尝试"}
+            catch(e:Exception){poolError="暂时无法读取历史行情，更新时将重试"}
             finally{poolLoading=false}
         }
     }
@@ -106,7 +106,11 @@ class AppState @JvmOverloads constructor(
                 else poolProgress=poolProgress.copy(stage="已暂停，可继续更新")
                 throw e
             }
-            catch(e:Exception){reportError(e.message?:"更新失败，请重试")}
+            catch(e:Exception){reportError(when(e.message) {
+                "缺少当天候选名单，请在收盘后更新明日池" -> e.message!!
+                "收盘行情尚未就绪，请稍后更新" -> e.message!!
+                else -> "行情更新失败，请稍后重试"
+            })}
             finally{poolRunning=false}
         }
     }
@@ -146,7 +150,7 @@ class AppState @JvmOverloads constructor(
     private suspend fun load(symbol:String) {
         if(!loading.add(symbol))return
         try {val s=repository.load(symbol);snapshots[symbol]=s;errors.remove(symbol);withContext(Dispatchers.IO){store.snapshot(s)};evaluate(s);if("$symbol-${s.quote.time.toLocalDate()}" !in eventsFetched)loadEvents(symbol)}
-        catch(e:Exception) {if(e is CancellationException)throw e;errors[symbol]=e.message?:"行情读取失败，请重试";if(symbol !in snapshots)store.cached(symbol)?.let {snapshots[symbol]=it};if(store.value("alert-data","true")=="true"){val day=java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));alerts=Watchlist.mergeAlerts(alerts,listOf(AlertItem("missing-$symbol-$day",symbol,"${symbol.drop(2)} 数据缺失：${errors[symbol]}",day)))}}
+        catch(e:Exception) {if(e is CancellationException)throw e;errors[symbol]="行情读取失败，请重试";if(symbol !in snapshots)store.cached(symbol)?.let {snapshots[symbol]=it};if(store.value("alert-data","true")=="true"){val day=java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));alerts=Watchlist.mergeAlerts(alerts,listOf(AlertItem("missing-$symbol-$day",symbol,"${symbol.drop(2)} 数据缺失：${errors[symbol]}",day)))}}
         finally {loading.remove(symbol)}
     }
     fun resets(symbol:String)=ResetDates(store.value("normal-$symbol").takeIf {it.isNotBlank()}?.let(LocalDate::parse),store.value("severe-$symbol").takeIf {it.isNotBlank()}?.let(LocalDate::parse))

@@ -20,22 +20,17 @@ import cn.yidongchi.core.*
 import java.time.format.DateTimeFormatter
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable fun WatchHome(state:AppState,onOpen:(String)->Unit,onPoolOpen:(String,Boolean)->Unit,onTodayVisible:(Boolean)->Unit={}) {
+@Composable fun WatchHome(state:AppState,onOpen:(String)->Unit,onPoolOpen:(String,Boolean)->Unit) {
     var tab by remember{mutableIntStateOf(0)}
-    SideEffect{onTodayVisible(tab==1)}
-    val appearance=if(tab==1)state.acrylic else AcrylicAppearance()
-    AcrylicTheme(appearance) {
-        val backdrop=if(LocalAcrylic.current!=null)Modifier.acrylicBackdrop(appearance) else Modifier
-        Column(Modifier.fillMaxSize().then(backdrop)) {
-            FlowRow(Modifier.padding(horizontal=16.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                FilterChip(tab==0,{tab=0},label={Text("我的自选")})
-                FilterChip(tab==1,{tab=1},label={Text("今日池")})
-                FilterChip(tab==2,{tab=2},label={Text("明日池")})
-            }
-            Box(Modifier.weight(1f)) {
-                if(tab==0)WatchScreen(state,onOpen)
-                else key(tab){PoolScreen(state,today=tab==1){onPoolOpen(it,tab==1)}}
-            }
+    Column(Modifier.fillMaxSize()) {
+        FlowRow(Modifier.padding(horizontal=16.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            FilterChip(tab==0,{tab=0},label={Text("我的自选")})
+            FilterChip(tab==1,{tab=1},label={Text("今日池")})
+            FilterChip(tab==2,{tab=2},label={Text("明日池")})
+        }
+        Box(Modifier.weight(1f)) {
+            if(tab==0)WatchScreen(state,onOpen)
+            else key(tab){PoolScreen(state,today=tab==1){onPoolOpen(it,tab==1)}}
         }
     }
 }
@@ -59,7 +54,7 @@ import java.time.format.DateTimeFormatter
         TomorrowPool.filtered(batch?.rows?:emptyList(),direction,rule,if(onlyWatches)state.watches.map{it.symbol}.toSet()else null).let{if(ascending)it else it.reversed()}
     }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal=if(acrylic)14.dp else 20.dp).testTag("pool-list"),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(bottom=24.dp)) {
-        item {AcrylicPanel(prominent=true) {
+        item {AcrylicPanel(prominent=today) {
             Row(verticalAlignment=Alignment.CenterVertically) {
                 Text(if(today)"今日可能异动" else "明日可能异动",Modifier.weight(1f),fontSize=21.sp,fontWeight=FontWeight.Bold)
                 Pill("条件估算",warning)
@@ -102,7 +97,7 @@ import java.time.format.DateTimeFormatter
                     enabled=!state.poolLoading&&(!state.poolRunning||running)
                 ){Text(when {
                     running -> if(today)"停止更新" else "暂停更新"
-                    state.poolLoading -> "导入已有缓存"
+                    state.poolLoading -> "读取历史行情"
                     today -> "更新盘中数据"
                     else -> "更新收盘数据"
                 })}
@@ -159,11 +154,11 @@ import java.time.format.DateTimeFormatter
     }
     if(details&&batch!=null)AlertDialog(onDismissRequest={details=false},title={Text("更新详情")},text={
         LazyColumn(Modifier.heightIn(max=400.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-            item{Text("本次请求 ${progress.requests} · 历史回补 ${progress.repairs}\n失败 ${progress.batch?.failures?.size?:batch.failures.size} · 排除 ${batch.exclusions.size}")}
-            item{Text("${(batch.outcomes.values.mapNotNull{it.provider}+if(today)emptyList() else listOf(batch.basis.provider)).distinct().joinToString("\n")}\n${if(today)"按获取时的盘中指数估算" else "假设指数不变"}；公告重置与特殊状态未全面核实。\n排除和失败不等于没有异动。")}
+            item{Text("失败 ${progress.batch?.failures?.size?:batch.failures.size} · 排除 ${batch.exclusions.size}")}
+            item{Text("${if(today)"按获取时的盘中指数估算" else "假设指数不变"}；公告重置与特殊状态未全面核实。\n排除和失败不等于没有异动。")}
             val detailBatch=progress.batch?:batch
             val issues=detailBatch.outcomes.filterValues{it.issue!=null}
-            items(detailBatch.universe.filter{it.symbol in issues},key={it.symbol}){s->Text("${s.name} ${s.code} · ${if(issues.getValue(s.symbol).excluded)"排除"else "失败"}\n${issues.getValue(s.symbol).issue}")}
+            items(detailBatch.universe.filter{it.symbol in issues},key={it.symbol}){s->Text("${s.name} ${s.code} · ${if(issues.getValue(s.symbol).excluded)"排除"else "失败"}\n${if(issues.getValue(s.symbol).excluded)"本次不适用" else "行情未能更新"}")}
         }
     },confirmButton={TextButton(onClick={details=false}){Text("关闭")}})
 }

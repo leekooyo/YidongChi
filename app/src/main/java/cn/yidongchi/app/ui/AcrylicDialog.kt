@@ -51,7 +51,17 @@ internal fun AcrylicDialog(saved:AcrylicAppearance,onSave:(AcrylicAppearance)->U
             Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                     AcrylicPreset.entries.forEach{preset->
-                        FilterChip(draft.preset==preset,{select(preview.copy(preset=preset))},label={Text(preset.label)})
+                        FilterChip(
+                            selected=draft.preset==preset,
+                            onClick={select(preview.copy(preset=preset))},
+                            label={Text(preset.label)},
+                            leadingIcon=if(preset==AcrylicPreset.Original)null else {{
+                                val colors=preview.copy(preset=preset).palette
+                                Canvas(Modifier.size(14.dp)) {
+                                    drawCircle(Brush.linearGradient(listOf(rgb(colors.primary),rgb(colors.secondary))))
+                                }
+                            }}
+                        )
                     }
                 }
                 AcrylicTheme(preview) {

@@ -47,8 +47,8 @@ import java.time.LocalDate
                     FilterChip(indexChange.toBigDecimalOrNull()?.signum()==0,{indexChange="0";state.store.put("index-${state.selected}","0")},label={Text("指数不变")})
                     TextButton(onClick={indexEditor=true}){Text(if(indexChange.toBigDecimalOrNull()?.signum()==0)"调整指数"else "指数 $indexChange%")}
                 }
-                if(replayDate.isNotBlank())Text("快照 $replayDate · ${snapshot.ruleVersion}",color=Amber)
-                outcome.exceptionOrNull()?.let{Text(if(it is NumberFormatException)"请输入有效指数幅度"else it.message?:"暂时无法计算",color=Amber)}
+                if(replayDate.isNotBlank())Text("历史行情 $replayDate",color=Amber)
+                outcome.exceptionOrNull()?.let{Text(if(it is NumberFormatException)"请输入有效指数幅度"else "当前行情无法计算，请刷新后重试",color=Amber)}
             }
             if(a!=null) {
                 Section("严重异动临界价") {
@@ -99,7 +99,6 @@ import java.time.LocalDate
         Text("理论临界价 ${l.theoretical.stripTrailingZeros().toPlainString()}")
         Text("触发报价 ${l.price} · 最小单位 ${snapshot?.quote?.stock?.tick}")
         Text("上行向上、下行向下取到首个满足精确条件的报价。")
-        if(snapshot?.quote?.stock?.board==Board.STAR)Text("科创累计口径仍有待补证解释。",color=Amber)
     }},confirmButton={TextButton(onClick={expanded=null}){Text("关闭")}})}
     if(resetEditor) {
         val reset=state.resets(state.selected)
@@ -107,8 +106,7 @@ import java.time.LocalDate
         var severe by remember{mutableStateOf(reset.severe?.toString()?:"")}
         var error by remember{mutableStateOf("")}
         AlertDialog(onDismissRequest={resetEditor=false},title={Text("数据与重置")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
-            Text(snapshot?.provider?:"");Text(snapshot?.notes?:"")
-            Text("填入公告核实后的重新起算交易日；留空为未知。")
+            Text("按交易所公告填写重新起算日。")
             OutlinedTextField(normal,{normal=it},label={Text("普通异动 YYYY-MM-DD")})
             OutlinedTextField(severe,{severe=it},label={Text("严重异动 YYYY-MM-DD")})
             if(error.isNotBlank())Text(error,color=Up)

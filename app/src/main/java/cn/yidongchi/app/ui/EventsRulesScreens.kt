@@ -47,12 +47,12 @@ import java.time.LocalDate
         var date by remember{mutableStateOf(state.snapshots[target]?.quote?.time?.toLocalDate()?.toString()?:"")}
         var kind by remember{mutableStateOf("severe10")};var direction by remember{mutableStateOf(Direction.UP)};var url by remember{mutableStateOf("")};var error by remember{mutableStateOf("")}
         AlertDialog(onDismissRequest={recordSymbol=null},title={Text("补充已核对事件 · ${target.drop(2)}")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
-            Note("保存表示你已打开原公告核对；本 APP 不自动认证链接内容。")
+            Note("请核对交易所公告后再保存。")
             OutlinedTextField(date,{date=it},label={Text("交易所确认的事件日 YYYY-MM-DD")})
             listOf("normal" to "普通异动","severe10" to "10日严重异动","severe30" to "30日严重异动").forEach {(k,t)->FilterChip(kind==k,{kind=k},label={Text(t)})}
             Row{FilterChip(direction==Direction.UP,{direction=Direction.UP},label={Text("上行")});FilterChip(direction==Direction.DOWN,{direction=Direction.DOWN},label={Text("下行")})}
             OutlinedTextField(url,{url=it},label={Text("原公告 HTTPS 链接")});if(error.isNotBlank())Note(error,Up)
-        }},confirmButton={TextButton(onClick={try{state.addEvent(date,kind,direction,url,symbol=target);recordSymbol=null}catch(e:Exception){error=e.message?:"日期或链接有误"}}){Text("保存记录")}},dismissButton={TextButton(onClick={recordSymbol=null}){Text("取消")}})
+        }},confirmButton={TextButton(onClick={try{state.addEvent(date,kind,direction,url,symbol=target);recordSymbol=null}catch(e:Exception){error="请检查日期和公告链接"}}){Text("保存记录")}},dismissButton={TextButton(onClick={recordSymbol=null}){Text("取消")}})
     }}
 }
 
@@ -86,12 +86,11 @@ import java.time.LocalDate
             if(counts.triggered)Pill("已确认记录满足同向多次严重异动条件",Up)
             Pill("按已确认记录计数",Amber)
         }
-        if(recent.isEmpty())Panel{Text("暂无已收录事件");Pill("覆盖待核实",Amber)}
+        if(recent.isEmpty())Panel{Text("暂无事件记录")}
         recent.forEach{e->Panel {
             Text("${e.date} · ${when(e.kind){"severe10"->"10日严重异动";"severe30"->"30日严重异动";else->"普通异动"}}",fontWeight=FontWeight.SemiBold)
             Pill(if(e.confirmed)"用户依据原公告确认"else "行情源候选 · 待核对",if(e.confirmed)Accent else Amber)
             TextButton(onClick={openLink(context,e.sourceUrl)}){Text("查看记录来源")}
-            if(e.confirmed&&e.kind!="normal")Note("事件后 ${s.bars.count{it.date>e.date}} 个交易记录 · 监控期待核实",Amber)
         }}
         Section("近期条件复算") {Panel {
             val analyses=replayAnalyses
@@ -112,7 +111,7 @@ import java.time.LocalDate
     val rows=remember {val a=JSONArray(context.assets.open("rules.json").bufferedReader().use{it.readText()});(0 until a.length()).map {a.getJSONObject(it)}}
     var query by remember {mutableStateOf("")};var exchange by remember {mutableStateOf("全部")};var selectedRule by remember{mutableStateOf<org.json.JSONObject?>(null)}
     LazyColumn(Modifier.fillMaxSize().padding(horizontal=20.dp),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(bottom=24.dp)) {
-        item {Section("规则有出处 · ${rows.size}") {OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),label={Text("搜索板块、条款或关键字")});Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("全部","上交所","深交所").forEach {e->FilterChip(exchange==e,{exchange=e},label={Text(e)})}}}}
+        item {Section("交易规则 · ${rows.size}") {OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),label={Text("搜索板块、条款或关键字")});Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("全部","上交所","深交所").forEach {e->FilterChip(exchange==e,{exchange=e},label={Text(e)})}}}}
         val filtered=rows.filter {(exchange=="全部"||it.optString("exchange")==exchange)&&(query.isBlank()||it.toString().contains(query,ignoreCase=true))}
         items(filtered.size) {i->val r=filtered[i];Panel {
             Pill(r.optString("category"));Text(r.getString("title"),fontWeight=FontWeight.Bold)
@@ -123,6 +122,6 @@ import java.time.LocalDate
             TextButton(onClick={selectedRule=r}){Text("查看条款")}
         }}
     }
-    selectedRule?.let{r->AlertDialog(onDismissRequest={selectedRule=null},title={Text(r.getString("title"))},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){Text(r.getString("summary"));Text(r.optString("article"));Text("生效 ${r.optString("effectiveDate")} · 核验 ${r.optString("verifiedDate")}");Text(r.getString("status"),color=Amber)}},confirmButton={TextButton(onClick={openLink(context,r.getString("sourceUrl"))}){Text("官方原文")}},dismissButton={TextButton(onClick={selectedRule=null}){Text("关闭")}})}
+    selectedRule?.let{r->AlertDialog(onDismissRequest={selectedRule=null},title={Text(r.getString("title"))},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){Text(r.getString("summary"));Text(r.optString("article"));Text("生效 ${r.optString("effectiveDate")}")}},confirmButton={TextButton(onClick={openLink(context,r.getString("sourceUrl"))}){Text("官方原文")}},dismissButton={TextButton(onClick={selectedRule=null}){Text("关闭")}})}
 
 }

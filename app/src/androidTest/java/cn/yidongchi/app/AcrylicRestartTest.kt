@@ -29,6 +29,7 @@ class AcrylicRestartTest {
         try {
             assertEquals(fixture,state.acrylic)
             ui.onNodeWithContentDescription("设置").performClick()
+        ui.onNodeWithText("外观",substring=false).performClick()
             ui.onNodeWithText("亚克力外观 · 深蓝青绿").assertExists()
         } finally {
             ui.runOnIdle{state.saveAcrylic(AcrylicAppearance.decode(original.readText()))}

@@ -57,7 +57,7 @@ import cn.yidongchi.core.*
             runCatching {Projection.project(s.quote.stock,s.bars,s.indexBars,ForecastInputs.scenario(mode,stockChange,indexChange,pathText,indexPath,reset),resets=resets,events=events)}
         }
         val days=result.getOrNull()
-        if(days==null)Panel {Text(if(result.exceptionOrNull() is NumberFormatException)"请输入有效涨跌幅"else result.exceptionOrNull()?.message?:"暂时无法推演",color=Amber)}
+        if(days==null)Panel {Text(if(result.exceptionOrNull() is NumberFormatException)"请输入有效涨跌幅"else "当前行情无法推演，请刷新后重试",color=Amber)}
         else {
             val first=days.firstOrNull {it.analysis.levels.any {l->l.ruleId!="normal"&&l.satisfied}||it.directions.triggered}
             Panel {
@@ -67,10 +67,11 @@ import cn.yidongchi.core.*
                     Column {Note("第10日收盘");Text(days.last().close.money(),fontSize=28.sp,fontWeight=FontWeight.Bold,color=if(mode=="连续跌停")Down else Up)}
                 }
                 Pill(first?.let{"严重异动条件：${it.date}"}?:"此情景未达严重异动条件",if(first!=null)Up else Accent)
+                val lineColor=if(mode=="连续跌停")Down else Accent
                 Canvas(Modifier.fillMaxWidth().height(70.dp)) {
                     val values=days.map{it.close.toFloat()};val low=values.min();val span=(values.max()-low).coerceAtLeast(.01f);val p=Path()
                     values.forEachIndexed{i,v->val x=i*size.width/(values.size-1);val y=size.height-(v-low)/span*(size.height-8);if(i==0)p.moveTo(x,y)else p.lineTo(x,y)}
-                    drawPath(p,if(mode=="连续跌停")Down else Accent,style=androidx.compose.ui.graphics.drawscope.Stroke(4f))
+                    drawPath(p,lineColor,style=androidx.compose.ui.graphics.drawscope.Stroke(4f))
                 }
             }
             val b=if(compare)remember(s,resets){Projection.project(s.quote.stock,s.bars,s.indexBars,Scenario("情景B"),resets=resets)}else null
@@ -78,7 +79,7 @@ import cn.yidongchi.core.*
                 var detail by remember(d.date){mutableStateOf(false)}
                 Panel {
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-                        Text("D${i+1} · ${d.date.toString().drop(5)}",fontWeight=FontWeight.Bold)
+                        Text("第 ${i+1} 日 · ${d.date.toString().drop(5)}",fontWeight=FontWeight.Bold)
                         Text("情景收盘 ${d.close.money()}",fontWeight=FontWeight.Bold)
                     }
                     if(d.analysis.levels.isEmpty())Text("该日不适用异动指标",color=Amber)

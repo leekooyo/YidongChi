@@ -180,7 +180,7 @@ class PoolScreenTest {
 
                     chooseAppearance("原有外观")
                     assertEquals(AcrylicPreset.Original,state.acrylic.preset)
-                    assertEquals(custom.ocean,state.acrylic.ocean)
+                    assertEquals(custom.palette,state.acrylic.copy(preset=AcrylicPreset.Ocean).palette)
                     chooseAppearance("深蓝青绿")
                     assertEquals(custom,state.acrylic)
                     openAppearance()
@@ -197,7 +197,7 @@ class PoolScreenTest {
                     screenshot(context,"acrylic-updating.png")
                     failureGate.complete(Unit)
                     ui.waitUntil(10_000){!state.poolRunning}
-                    ui.onNodeWithText("测试行情连接失败").assertExists()
+                    ui.onNodeWithText("行情更新失败，请稍后重试").assertExists()
                     ui.onNodeWithText("正在显示上次结果").assertExists()
                     assertSame(shown,state.todayPoolBatch)
                     screenshot(context,"acrylic-failed.png")
@@ -251,6 +251,7 @@ class PoolScreenTest {
 
     private fun openAppearance() {
         ui.onNodeWithContentDescription("设置").performClick()
+        ui.onNodeWithText("外观",substring=false).performClick()
         ui.onNodeWithText("亚克力外观 ·",substring=true).performScrollTo().performClick()
     }
 

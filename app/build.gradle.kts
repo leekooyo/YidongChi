@@ -2,11 +2,15 @@ plugins { id("com.android.application"); kotlin("android"); id("org.jetbrains.ko
 android {
     namespace = "cn.yidongchi.app"
     compileSdk = 35
-    defaultConfig { applicationId = "cn.yidongchi.app"; minSdk = 26; targetSdk = 35; versionCode = 8; versionName = "0.4.0"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
+    defaultConfig { applicationId = "cn.yidongchi.app"; minSdk = 26; targetSdk = 35; versionCode = 9; versionName = "0.4.1"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
     buildFeatures { compose = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
-    buildTypes { release { isMinifyEnabled = false } }
+    buildTypes { release {
+        isMinifyEnabled = false
+        // Retain the existing test distribution signature for upgrades.
+        signingConfig = signingConfigs.getByName("debug")
+    } }
 }
 dependencies {
     implementation(project(":core"))

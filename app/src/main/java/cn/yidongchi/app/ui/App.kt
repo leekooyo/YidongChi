@@ -35,10 +35,14 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-val Up=Color(0xFFD65345)
-val Down=Color(0xFF16856B)
-val Amber=Color(0xFFA8751A)
-val Accent=Color(0xFF226E65)
+val Up:Color
+    @Composable get()=if(LocalAcrylic.current!=null) GlassUp else Color(0xFFD65345)
+val Down:Color
+    @Composable get()=if(LocalAcrylic.current!=null) GlassDown else Color(0xFF16856B)
+val Amber:Color
+    @Composable get()=if(LocalAcrylic.current!=null) GlassWarning else Color(0xFFA8751A)
+val Accent:Color
+    @Composable get()=if(LocalAcrylic.current!=null) MaterialTheme.colorScheme.primary else Color(0xFF226E65)
 fun BigDecimal.money()=setScale(if(scale()>2)3 else 2,RoundingMode.HALF_UP).toPlainString()
 fun BigDecimal.pct()=movePointRight(2).setScale(2,RoundingMode.HALF_UP).toPlainString()+"%"
 fun openLink(context:Context,url:String){context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}
@@ -48,10 +52,13 @@ fun copyText(context:Context,text:String){(context.getSystemService(Context.CLIP
 @Composable fun YidongApp(state:AppState) {
     val dark=when(state.theme){"dark"->true;"light"->false;else->isSystemInDarkTheme()}
     val colors=if(dark)darkColorScheme(primary=Color(0xFFB8D989),primaryContainer=Color(0xFF294E48),secondary=Color(0xFF87BCB3),secondaryContainer=Color(0xFF29413D),background=Color(0xFF0D171E),surface=Color(0xFF1D2D38),outline=Color(0xFF819BAA),outlineVariant=Color(0xFF526D7D))
-        else lightColorScheme(primary=Accent,primaryContainer=Color(0xFFD9EEE6),secondary=Color(0xFF557B71),secondaryContainer=Color(0xFFD5EAE3),background=Color(0xFFE5ECEF),surface=Color.White,outline=Color(0xFF738995),outlineVariant=Color(0xFFABBDC7))
+        else lightColorScheme(primary=Color(0xFF226E65),primaryContainer=Color(0xFFD9EEE6),secondary=Color(0xFF557B71),secondaryContainer=Color(0xFFD5EAE3),background=Color(0xFFE5ECEF),surface=Color.White,outline=Color(0xFF738995),outlineVariant=Color(0xFFABBDC7))
     MaterialTheme(colorScheme=colors) {
+        AcrylicTheme(state.acrylic) {
+        val acrylic=LocalAcrylic.current
+        val backdrop=if(acrylic==null)Modifier else Modifier.acrylicBackdrop(acrylic)
+        Box(Modifier.fillMaxSize().then(backdrop)) {
         var page by remember {mutableIntStateOf(0)}
-        var todayVisible by remember{mutableStateOf(false)}
         var settings by remember {mutableStateOf(false)}
         var intro by remember {mutableStateOf(state.store.value("intro")!="done")}
         val snackbar=remember {SnackbarHostState()}
@@ -59,17 +66,16 @@ fun copyText(context:Context,text:String){(context.getSystemService(Context.CLIP
         DisposableEffect(owner){val observer=LifecycleEventObserver {_,e->if(e==Lifecycle.Event.ON_START)state.active=true else if(e==Lifecycle.Event.ON_STOP){state.active=false;state.pausePool()}};owner.lifecycle.addObserver(observer);onDispose{owner.lifecycle.removeObserver(observer)}}
         LaunchedEffect(state.active){while(state.active){val now=LocalDateTime.now(ZoneId.of("Asia/Shanghai"));if(TradingCalendar.isTradingDay(now.toLocalDate())&&now.hour in 9..15)state.refresh();delay(15_000)}}
         LaunchedEffect(state.message){if(state.message.isNotBlank()){snackbar.showSnackbar(state.message);state.message=""}}
-        val chromeAppearance=if(page==0&&todayVisible)state.acrylic else AcrylicAppearance()
         val window=(LocalContext.current as? Activity)?.window
         SideEffect {
             window?.let {
                 WindowCompat.getInsetsController(it,it.decorView).isAppearanceLightStatusBars=
-                    !dark&&chromeAppearance.preset==AcrylicPreset.Original
+                    !dark&&acrylic==null
             }
         }
         Scaffold(
+            containerColor=if(acrylic==null)MaterialTheme.colorScheme.background else Color.Transparent,
             topBar={
-                AcrylicTheme(chromeAppearance) {
                     val background=if(LocalAcrylic.current!=null)
                         Modifier.background(MaterialTheme.colorScheme.surface) else Modifier
                     Column(background.statusBarsPadding().padding(horizontal=20.dp,vertical=12.dp)) {
@@ -80,11 +86,9 @@ fun copyText(context:Context,text:String){(context.getSystemService(Context.CLIP
                         }
                         if(state.busy)LinearProgressIndicator(Modifier.fillMaxWidth().padding(top=8.dp))
                     }
-                }
             },
             snackbarHost={SnackbarHost(snackbar)},
             bottomBar={
-                AcrylicTheme(chromeAppearance) {
                     NavigationBar(containerColor=MaterialTheme.colorScheme.surface) {
                         val labels=listOf("自选","计算","推演","预警","规则")
                         val icons=listOf(Icons.Outlined.StarOutline,Icons.Outlined.Calculate,
@@ -94,11 +98,10 @@ fun copyText(context:Context,text:String){(context.getSystemService(Context.CLIP
                                 icon={Icon(icons[i],label)},label={Text(label)})
                         }
                     }
-                }
             }
         ) {padding->
             PullToRefreshBox(isRefreshing=state.busy,onRefresh={state.refreshNow()},modifier=Modifier.fillMaxSize().padding(padding)) {when(page){
-                0->WatchHome(state,onOpen={state.select(it);page=1},onPoolOpen={symbol,today->state.openPoolStock(symbol,today);page=1},onTodayVisible={todayVisible=it})
+                0->WatchHome(state,onOpen={state.select(it);page=1},onPoolOpen={symbol,today->state.openPoolStock(symbol,today);page=1})
                 1->CalculationScreen(state)
                 2->ForecastScreen(state)
                 3->EventsScreen(state)
@@ -106,7 +109,9 @@ fun copyText(context:Context,text:String){(context.getSystemService(Context.CLIP
             }}
         }
         if(settings)SettingsDialog(state){settings=false}
-        if(intro)AlertDialog(onDismissRequest={intro=false;state.store.put("intro","done")},title={Text("欢迎使用异动尺")},text={Text("先搜索一只股票，点星号加入自选。计算页看今天和明天的临界价；推演页查看未来十个交易日。点价格可查看公式和窗口，向下拉动页面可刷新。")},confirmButton={TextButton(onClick={intro=false;state.store.put("intro","done")}){Text("开始使用")}},dismissButton={TextButton(onClick={intro=false;state.store.put("intro","done")}){Text("跳过")}})
+        if(intro)AlertDialog(onDismissRequest={intro=false;state.store.put("intro","done")},title={Text("欢迎使用异动尺")},text={Text("搜索股票，点星号加入自选。点击临界价可查看计算依据。")},confirmButton={TextButton(onClick={intro=false;state.store.put("intro","done")}){Text("开始使用")}},dismissButton={TextButton(onClick={intro=false;state.store.put("intro","done")}){Text("跳过")}})
+        }
+        }
     }
 }
 
@@ -114,10 +119,10 @@ fun copyText(context:Context,text:String){(context.getSystemService(Context.CLIP
     Column(Modifier.fillMaxWidth().padding(vertical=6.dp)) {Text(title,fontSize=19.sp,fontWeight=FontWeight.SemiBold);if(subtitle!=null)Text(subtitle,fontSize=14.sp,color=MaterialTheme.colorScheme.onSurfaceVariant);Spacer(Modifier.height(10.dp));content()}
 }
 @Composable fun Panel(modifier:Modifier=Modifier,content:@Composable ColumnScope.()->Unit) {
-    Surface(modifier.fillMaxWidth(),shape=RoundedCornerShape(16.dp),color=MaterialTheme.colorScheme.surface,border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant),shadowElevation=1.dp) {Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp),content=content)}
+    AcrylicPanel(modifier,content=content)
 }
 @Composable fun Note(text:String,color:Color=MaterialTheme.colorScheme.onSurfaceVariant) {Text(text,fontSize=14.sp,color=color,lineHeight=21.sp)}
-@Composable fun Pill(text:String,color:Color=Accent) {Surface(shape=RoundedCornerShape(8.dp),color=color.copy(alpha=.12f)){Text(text,Modifier.padding(horizontal=8.dp,vertical=4.dp),fontSize=13.sp,color=color)}}
+@Composable fun Pill(text:String,color:Color=MaterialTheme.colorScheme.primary) {Surface(shape=RoundedCornerShape(8.dp),color=color.copy(alpha=.12f)){Text(text,Modifier.padding(horizontal=8.dp,vertical=4.dp),fontSize=13.sp,color=color)}}
 @Composable fun SearchBox(state:AppState,onOpen:(String)->Unit,workspace:StockWorkspace=state.workspaces.calculation) {
     Column {OutlinedTextField(workspace.searchText,{state.search(it,workspace)},Modifier.fillMaxWidth().testTag("stock-search-${workspace.key}"),label={Text(when(workspace.key){"forecast"->"推演股票代码 / 名称";"warnings"->"预警股票代码 / 名称";else->"股票代码 / 名称 / 粘贴内容"})},leadingIcon={Icon(Icons.Outlined.Search,null)},singleLine=true,shape=RoundedCornerShape(16.dp))
         workspace.suggestions.forEach {s->Row(Modifier.fillMaxWidth().clickable {state.search("",workspace);onOpen(s.symbol)}.padding(12.dp),verticalAlignment=Alignment.CenterVertically){Text(s.name,Modifier.weight(1f));Text(s.code);IconButton(onClick={state.add(s)}){Icon(Icons.Outlined.Add,"加入自选")}}}
