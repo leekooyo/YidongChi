@@ -1,5 +1,6 @@
 package cn.yidongchi.app.ui
 
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -21,6 +22,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -49,6 +51,7 @@ fun copyText(context:Context,text:String){(context.getSystemService(Context.CLIP
         else lightColorScheme(primary=Accent,primaryContainer=Color(0xFFD9EEE6),secondary=Color(0xFF557B71),secondaryContainer=Color(0xFFD5EAE3),background=Color(0xFFE5ECEF),surface=Color.White,outline=Color(0xFF738995),outlineVariant=Color(0xFFABBDC7))
     MaterialTheme(colorScheme=colors) {
         var page by remember {mutableIntStateOf(0)}
+        var todayVisible by remember{mutableStateOf(false)}
         var settings by remember {mutableStateOf(false)}
         var intro by remember {mutableStateOf(state.store.value("intro")!="done")}
         val snackbar=remember {SnackbarHostState()}
@@ -56,17 +59,46 @@ fun copyText(context:Context,text:String){(context.getSystemService(Context.CLIP
         DisposableEffect(owner){val observer=LifecycleEventObserver {_,e->if(e==Lifecycle.Event.ON_START)state.active=true else if(e==Lifecycle.Event.ON_STOP){state.active=false;state.pausePool()}};owner.lifecycle.addObserver(observer);onDispose{owner.lifecycle.removeObserver(observer)}}
         LaunchedEffect(state.active){while(state.active){val now=LocalDateTime.now(ZoneId.of("Asia/Shanghai"));if(TradingCalendar.isTradingDay(now.toLocalDate())&&now.hour in 9..15)state.refresh();delay(15_000)}}
         LaunchedEffect(state.message){if(state.message.isNotBlank()){snackbar.showSnackbar(state.message);state.message=""}}
-        Scaffold(topBar={Column(Modifier.statusBarsPadding().padding(horizontal=20.dp,vertical=12.dp)) {
-            Row(verticalAlignment=Alignment.CenterVertically){Text("异动尺",Modifier.weight(1f),fontSize=25.sp,fontWeight=FontWeight.Bold)
-                IconButton(onClick={state.refreshNow()}){Icon(Icons.Outlined.Refresh,"刷新行情")};IconButton(onClick={settings=true}){Icon(Icons.Outlined.Settings,"设置")}}
-            if(state.busy)LinearProgressIndicator(Modifier.fillMaxWidth().padding(top=8.dp))
-        }},snackbarHost={SnackbarHost(snackbar)},bottomBar={NavigationBar(containerColor=MaterialTheme.colorScheme.surface) {
-            val labels=listOf("自选","计算","推演","预警","规则")
-            val icons=listOf(Icons.Outlined.StarOutline,Icons.Outlined.Calculate,Icons.Outlined.Timeline,Icons.Outlined.NotificationsNone,Icons.Outlined.MenuBook)
-            labels.forEachIndexed {i,s->NavigationBarItem(selected=page==i,onClick={page=i},icon={Icon(icons[i],s)},label={Text(s)})}
-        }}) {padding->
+        val chromeAppearance=if(page==0&&todayVisible)state.acrylic else AcrylicAppearance()
+        val window=(LocalContext.current as? Activity)?.window
+        SideEffect {
+            window?.let {
+                WindowCompat.getInsetsController(it,it.decorView).isAppearanceLightStatusBars=
+                    !dark&&chromeAppearance.preset==AcrylicPreset.Original
+            }
+        }
+        Scaffold(
+            topBar={
+                AcrylicTheme(chromeAppearance) {
+                    val background=if(LocalAcrylic.current!=null)
+                        Modifier.background(MaterialTheme.colorScheme.surface) else Modifier
+                    Column(background.statusBarsPadding().padding(horizontal=20.dp,vertical=12.dp)) {
+                        Row(verticalAlignment=Alignment.CenterVertically) {
+                            Text("异动尺",Modifier.weight(1f),fontSize=25.sp,fontWeight=FontWeight.Bold)
+                            IconButton(onClick={state.refreshNow()}){Icon(Icons.Outlined.Refresh,"刷新行情")}
+                            IconButton(onClick={settings=true}){Icon(Icons.Outlined.Settings,"设置")}
+                        }
+                        if(state.busy)LinearProgressIndicator(Modifier.fillMaxWidth().padding(top=8.dp))
+                    }
+                }
+            },
+            snackbarHost={SnackbarHost(snackbar)},
+            bottomBar={
+                AcrylicTheme(chromeAppearance) {
+                    NavigationBar(containerColor=MaterialTheme.colorScheme.surface) {
+                        val labels=listOf("自选","计算","推演","预警","规则")
+                        val icons=listOf(Icons.Outlined.StarOutline,Icons.Outlined.Calculate,
+                            Icons.Outlined.Timeline,Icons.Outlined.NotificationsNone,Icons.Outlined.MenuBook)
+                        labels.forEachIndexed {i,label->
+                            NavigationBarItem(selected=page==i,onClick={page=i},
+                                icon={Icon(icons[i],label)},label={Text(label)})
+                        }
+                    }
+                }
+            }
+        ) {padding->
             PullToRefreshBox(isRefreshing=state.busy,onRefresh={state.refreshNow()},modifier=Modifier.fillMaxSize().padding(padding)) {when(page){
-                0->WatchHome(state,onOpen={state.select(it);page=1},onPoolOpen={symbol,today->state.openPoolStock(symbol,today);page=1})
+                0->WatchHome(state,onOpen={state.select(it);page=1},onPoolOpen={symbol,today->state.openPoolStock(symbol,today);page=1},onTodayVisible={todayVisible=it})
                 1->CalculationScreen(state)
                 2->ForecastScreen(state)
                 3->EventsScreen(state)

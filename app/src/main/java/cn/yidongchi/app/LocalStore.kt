@@ -13,15 +13,17 @@ class LocalStore(private val context:Context) {
     fun put(key:String,value:String){prefs.edit().putString(key,value).apply()}
     fun watchlist():List<WatchItem> = value("watchlist").takeIf {it.isNotBlank()}?.let {BackupCodec.decode(it).items}?:emptyList()
     fun saveWatchlist(items:List<WatchItem>)=put("watchlist",BackupCodec.encode(BackupData(items)))
-    fun backup():String=BackupCodec.encode(BackupData(watchlist(),value("theme","system"),JSONObject().put("threshold",value("threshold","1")).put("large",value("large","false")).put("alert-price",value("alert-price","true")).put("alert-event",value("alert-event","true")).put("alert-data",value("alert-data","true"))))
+    fun acrylic()=AcrylicAppearance.decode(value("acrylic"))
+    fun saveAcrylic(appearance:AcrylicAppearance)=put("acrylic",appearance.encode())
+    fun backup():String=BackupCodec.encode(BackupData(watchlist(),value("theme","system"),JSONObject().put("threshold",value("threshold","1")).put("large",value("large","false")).put("alert-price",value("alert-price","true")).put("alert-event",value("alert-event","true")).put("alert-data",value("alert-data","true")).put("acrylic",acrylic().encode())))
     fun import(text:String):Int {
         val data=BackupCodec.decode(text)
         File(context.filesDir,"before-import.json").writeText(backup())
         val merged=Watchlist.merge(watchlist(),data.items);saveWatchlist(merged);put("theme",data.theme)
-        for(key in listOf("threshold","large","alert-price","alert-event","alert-data")) if(data.settings.has(key))put(key,data.settings.getString(key))
+        for(key in listOf("threshold","large","alert-price","alert-event","alert-data","acrylic")) if(data.settings.has(key))put(key,data.settings.getString(key))
         return merged.size
     }
-    fun undoImport():Boolean {val f=File(context.filesDir,"before-import.json");if(!f.exists())return false;val d=BackupCodec.decode(f.readText());saveWatchlist(d.items);put("theme",d.theme);for(key in listOf("threshold","large","alert-price","alert-event","alert-data"))if(d.settings.has(key))put(key,d.settings.getString(key));return true}
+    fun undoImport():Boolean {val f=File(context.filesDir,"before-import.json");if(!f.exists())return false;val d=BackupCodec.decode(f.readText());saveWatchlist(d.items);put("theme",d.theme);for(key in listOf("threshold","large","alert-price","alert-event","alert-data","acrylic"))if(d.settings.has(key))put(key,d.settings.getString(key));return true}
     fun snapshot(s:MarketSnapshot) {
         val symbol=s.quote.stock.symbol
         val obj=JSONObject().put("symbol",symbol).put("quote",quoteJson(s.quote)).put("index",quoteJson(s.indexQuote)).put("bars",barsJson(s.bars)).put("indexBars",barsJson(s.indexBars)).put("provider",s.provider)

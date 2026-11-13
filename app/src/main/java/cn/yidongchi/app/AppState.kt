@@ -28,6 +28,11 @@ class AppState @JvmOverloads constructor(
     var events by mutableStateOf(store.events());private set
     val eventStatuses=mutableStateMapOf<String,String>()
     var alerts by mutableStateOf(emptyList<AlertItem>());private set
+    var acrylic by mutableStateOf(store.acrylic());private set
+    fun saveAcrylic(value:AcrylicAppearance) {
+        store.saveAcrylic(value)
+        acrylic=value
+    }
     var theme by mutableStateOf(store.value("theme","system"));private set
     var large by mutableStateOf(store.value("large","false")=="true");private set
     var threshold by mutableStateOf(store.value("threshold","1"));private set
@@ -83,7 +88,7 @@ class AppState @JvmOverloads constructor(
                         withContext(Dispatchers.Main) {
                             if(today) {
                                 todayPoolProgress=p
-                                if(p.batch!=null)todayPoolBatch=p.batch
+
                             } else {
                                 poolProgress=p
                                 if(poolBatch?.complete!=true&&p.batch!=null)poolBatch=p.batch
@@ -91,7 +96,10 @@ class AppState @JvmOverloads constructor(
                         }
                     }
                 }
-                if(today)todayPoolBatch=result else if(result.complete)poolBatch=result
+                if(today) {
+                    // The displayed time and rows belong to one published snapshot.
+                    if(result.failures.isEmpty()||todayPoolBatch==null)todayPoolBatch=result
+                } else if(result.complete)poolBatch=result
                 if(result.failures.isNotEmpty())reportError("${result.failures.size} 只更新失败，点击更新可重试")
             }catch(e:CancellationException){
                 if(today)todayPoolProgress=todayPoolProgress.copy(stage="已停止")
@@ -168,8 +176,8 @@ class AppState @JvmOverloads constructor(
     }
     fun addEvent(date:String,kind:String,direction:Direction,url:String,symbol:String=workspaces.warnings.symbol) {val d=LocalDate.parse(date);require(url.startsWith("https://")){"请填写原公告 HTTPS 链接"};events=events.filterNot {it.symbol==symbol&&it.date==d&&it.kind==kind}+OfficialEvent("$symbol-$d-$kind",symbol,d,kind,direction,url,true);store.saveEvents(events);message="已按你核对的原公告保存"}
     fun recent(s:MarketSnapshot)=s.recent(events)
-    fun import(text:String) {val count=store.import(text);watches=store.watchlist();theme=store.value("theme","system");large=store.value("large","false")=="true";threshold=store.value("threshold","1");message="备份已合并，共 $count 只自选"}
-    fun undoImport(){if(store.undoImport()){watches=store.watchlist();theme=store.value("theme","system");large=store.value("large","false")=="true";threshold=store.value("threshold","1");message="已恢复导入前自选与设置"}else message="暂无可恢复备份"}
+    fun import(text:String) {val count=store.import(text);watches=store.watchlist();acrylic=store.acrylic();theme=store.value("theme","system");large=store.value("large","false")=="true";threshold=store.value("threshold","1");message="备份已合并，共 $count 只自选"}
+    fun undoImport(){if(store.undoImport()){watches=store.watchlist();acrylic=store.acrylic();theme=store.value("theme","system");large=store.value("large","false")=="true";threshold=store.value("threshold","1");message="已恢复导入前自选与设置"}else message="暂无可恢复备份"}
     fun historySnapshot(date:String):MarketSnapshot?=store.cached(selected,date)
     fun clearHistory(){workspaces.clearHistory()}
 }
