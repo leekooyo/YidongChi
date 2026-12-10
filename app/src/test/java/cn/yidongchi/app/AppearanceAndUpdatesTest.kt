@@ -16,6 +16,12 @@ class AppearanceAndUpdatesTest {
         assertEquals(AcrylicPreset.Original,AcrylicAppearance.decode("").preset)
     }
 
+    @Test fun p2PrereleasePromptsAnInstalled041OnlyOnce() {
+        val response="""[{"tag_name":"v0.4.2","prerelease":true,"draft":false,"assets":[{"name":"YidongChi-0.4.2-debug.apk"}]}]"""
+        assertEquals(AppRelease("0.4.2"),AppUpdates.newest(response,"0.4.1"))
+        assertNull(AppUpdates.newest(response,"0.4.2"))
+    }
+
     @Test fun checksNumericPublishedVersionsWithAnInstallableAsset() {
         val response="""
             [

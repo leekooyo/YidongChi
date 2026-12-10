@@ -4,9 +4,9 @@
 
 原生 Android · Kotlin / Jetpack Compose · Android 8.0 及以上 · 无需注册
 
-**当前版本：0.3.2 测试版。** 盘中从今日池刷新上一交易日筛出的候选。明日池在收盘后增量更新全市场，自动导入已有缓存。
+**当前版本：0.4.2 测试版。** 今日池分开显示「已达」和「可达未达」。推演会指出首个越界日期和有效价格范围；行情过期或不同步时不新增实时价格提醒。
 
-[下载安装包](https://github.com/leekooyo/YidongChi/releases/download/v0.3.2/YidongChi-0.3.2-debug.apk) · [发布说明与源码](https://github.com/leekooyo/YidongChi/releases/tag/v0.3.2) · [规则依据](docs/规则覆盖与依据.md) · [收盘更新验收](docs/收盘后增量更新验收.md)
+[下载安装包](https://github.com/leekooyo/YidongChi/releases/download/v0.4.2/YidongChi-0.4.2-debug.apk) · [发布说明与源码](https://github.com/leekooyo/YidongChi/releases/tag/v0.4.2) · [规则依据](docs/规则覆盖与依据.md) · [收盘更新验收](docs/收盘后增量更新验收.md)
 
 ## 可以做什么
 
@@ -23,13 +23,13 @@
 
 ## 安装与开始使用
 
-1. 在 [v0.3.2 Release](https://github.com/leekooyo/YidongChi/releases/tag/v0.3.2) 下载 `YidongChi-0.3.2-debug.apk` 并安装。
+1. 在 [v0.4.2 测试版 Release](https://github.com/leekooyo/YidongChi/releases/tag/v0.4.2) 下载 `YidongChi-0.4.2-debug.apk` 并安装。
 2. 搜索股票代码或名称，点击星号加入自选。
 3. 在“计算”页选股并切换当日或次日，选择“指数不变”或调整假设。点击临界价查看依据。
 4. “推演”和“预警”各自搜索选股，不跟随计算页；推演保留自己的模式、路径及指数输入，预警可切换“全部自选”。
 5. 在自选页上方进入“明日池”，收盘后点击“更新收盘数据”。
 
-本版使用个人测试签名，包名 `cn.yidongchi.app`，版本 `0.3.2` / `versionCode 7`。可覆盖本项目此前同签名的测试版；不同签名构建无法直接覆盖。Release 同时提供源码包和 SHA-256 校验文件。
+本版使用个人测试签名，包名 `cn.yidongchi.app`，版本 `0.4.2` / `versionCode 10`。可覆盖本项目此前同签名的测试版；不同签名构建无法直接覆盖。Release 同时提供源码包和 SHA-256 校验文件。
 
 ## 今日池怎么用
 
@@ -123,6 +123,7 @@ docs/validation-v020/       历史全市场扫描证据
 docs/superpowers/           设计与实现计划
 ```
 
+- [0.4.2 发布说明](docs/releases/v0.4.2.md) · [估算边界](docs/估算边界.md)
 - [0.3.2发布说明](docs/releases/v0.3.2.md)
 - [0.3.0发布说明](docs/releases/v0.3.0.md)
 - [收盘后增量更新验收](docs/收盘后增量更新验收.md)
