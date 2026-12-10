@@ -32,6 +32,7 @@ class PriceEngineTest {
     @Test fun indexMissingDateDoesNotSilentlyShortenWindow() {
         val bars=listOf(bar(-1,"11","10"),bar(0,"12","11"))
         val a=PriceEngine.analyze(stock,bars,listOf(bar(0,"101","100")),day,"101".bd())
+        assertEquals(AnalysisStatus.PARTIAL,a.status)
         assertTrue(a.levels.all { it.start==day })
     }
     @Test fun bShareTickRemainsIndependent() {

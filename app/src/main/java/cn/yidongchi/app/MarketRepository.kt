@@ -29,7 +29,7 @@ class MarketRepository {
         }catch(e:Exception) {if(e is CancellationException)throw e;rawQuote.stock}
         val q=rawQuote.copy(stock=stock.copy(name=rawQuote.stock.name,excludedFromDeviation=rawQuote.stock.excludedFromDeviation))
         val iq=MarketParser.quote(index,quotes.first {it.contains("v_$index=")})
-        require(q.time.toLocalDate()==iq.time.toLocalDate()){ "个股与基准指数行情日期不一致，请稍后刷新" }
+        if(q.time.toLocalDate()!=iq.time.toLocalDate()) throw EstimateInputError("行情不同步：个股 ${q.time}，指数 ${iq.time}，本次不计算")
         fun history(s:String):List<Bar> {
             historyCache[s]?.let {if(System.currentTimeMillis()-it.first<300_000)return it.second}
             val bars=MarketParser.daily(s,get("https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=$s,day,,,120,qfq"))

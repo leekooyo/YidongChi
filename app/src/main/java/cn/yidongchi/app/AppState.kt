@@ -14,7 +14,8 @@ import java.time.LocalDate
 class AppState @JvmOverloads constructor(
     app:Application,
     private val poolHistory:PoolHistoryStore=SQLitePoolHistory(app),
-    private val closeSource:AfterCloseSource=AfterCloseRepository(java.io.File(app.filesDir,"pool"))
+    private val closeSource:AfterCloseSource=AfterCloseRepository(java.io.File(app.filesDir,"pool")),
+    val marketNow:()->java.time.LocalDateTime={java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Shanghai"))}
 ):AndroidViewModel(app) {
     val store=LocalStore(app)
     val workspaces=StockWorkspaces(store::value,store::put)
@@ -84,7 +85,7 @@ class AppState @JvmOverloads constructor(
             try {
                 val result=withContext(Dispatchers.IO) {
                     LegacyPoolImport(poolDirectory,poolHistory).run()
-                    AfterCloseUpdater(closeSource,poolHistory).update(::resets,force=newBatch,rebuild=rebuild,today=today) {p->
+                    AfterCloseUpdater(closeSource,poolHistory,marketNow).update(::resets,force=newBatch,rebuild=rebuild,today=today) {p->
                         withContext(Dispatchers.Main) {
                             if(today) {
                                 todayPoolProgress=p
@@ -106,7 +107,7 @@ class AppState @JvmOverloads constructor(
                 else poolProgress=poolProgress.copy(stage="已暂停，可继续更新")
                 throw e
             }
-            catch(e:Exception){reportError(when(e.message) {
+            catch(e:Exception){reportError(if(e is CalendarUnavailable)e.message!! else when(e.message) {
                 "缺少当天候选名单，请在收盘后更新明日池" -> e.message!!
                 "收盘行情尚未就绪，请稍后更新" -> e.message!!
                 else -> "行情更新失败，请稍后重试"
@@ -150,7 +151,7 @@ class AppState @JvmOverloads constructor(
     private suspend fun load(symbol:String) {
         if(!loading.add(symbol))return
         try {val s=repository.load(symbol);snapshots[symbol]=s;errors.remove(symbol);withContext(Dispatchers.IO){store.snapshot(s)};evaluate(s);if("$symbol-${s.quote.time.toLocalDate()}" !in eventsFetched)loadEvents(symbol)}
-        catch(e:Exception) {if(e is CancellationException)throw e;errors[symbol]="行情读取失败，请重试";if(symbol !in snapshots)store.cached(symbol)?.let {snapshots[symbol]=it};if(store.value("alert-data","true")=="true"){val day=java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));alerts=Watchlist.mergeAlerts(alerts,listOf(AlertItem("missing-$symbol-$day",symbol,"${symbol.drop(2)} 数据缺失：${errors[symbol]}",day)))}}
+        catch(e:Exception) {if(e is CancellationException)throw e;errors[symbol]=if(e is EstimateInputError)e.message!! else "行情读取失败，请重试";if(symbol !in snapshots)store.cached(symbol)?.let {snapshots[symbol]=it};if(store.value("alert-data","true")=="true"){val day=java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));alerts=Watchlist.mergeAlerts(alerts,listOf(AlertItem("missing-$symbol-$day",symbol,"${symbol.drop(2)} 数据缺失：${errors[symbol]}",day)))}}
         finally {loading.remove(symbol)}
     }
     fun resets(symbol:String)=ResetDates(store.value("normal-$symbol").takeIf {it.isNotBlank()}?.let(LocalDate::parse),store.value("severe-$symbol").takeIf {it.isNotBlank()}?.let(LocalDate::parse))
@@ -158,11 +159,19 @@ class AppState @JvmOverloads constructor(
     fun analysis(s:MarketSnapshot,indexChange:BigDecimal=BigDecimal.ZERO,resetOverride:ResetDates?=null)=PriceEngine.analyze(s.quote.stock,s.bars,s.indexBars,s.quote.time.toLocalDate(),s.indexQuote.price.multiply(BigDecimal.ONE.add(indexChange.movePointLeft(2))),resetOverride?:resets(s.quote.stock.symbol))
     private fun evaluate(s:MarketSnapshot) {
         if(watches.firstOrNull {it.symbol==s.quote.stock.symbol}?.muted==true)return
-        val now=java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Shanghai"))
-        val time=now.toLocalTime();val trading=TradingCalendar.isTradingDay(now.toLocalDate())&&((time>=java.time.LocalTime.of(9,30)&&time<=java.time.LocalTime.of(11,30))||(time>=java.time.LocalTime.of(13,0)&&time<=java.time.LocalTime.of(15,0)))
-        if(store.value("alert-data","true")=="true"&&trading&&s.quote.time<now.minusMinutes(5))alerts=Watchlist.mergeAlerts(alerts,listOf(AlertItem("stale-${s.quote.stock.symbol}-${now.toLocalDate()}",s.quote.stock.symbol,"${s.quote.stock.name} 行情已过期，最后时间 ${s.quote.time}",now.toLocalDate())))
+        val now=marketNow()
+        val quality=QuoteQuality.state(s,now)
+        if(quality!=QuoteState.LIVE) {
+            if(quality!=QuoteState.CLOSED && store.value("alert-data","true")=="true") {
+                val msg="${s.quote.stock.name} · ${quality.label}，暂停新增价格预警；个股 ${s.quote.time}，指数 ${s.indexQuote.time}"
+                alerts=Watchlist.mergeAlerts(alerts,listOf(AlertItem("quality-$quality-${s.quote.stock.symbol}-${now.toLocalDate()}",s.quote.stock.symbol,msg,now.toLocalDate())))
+            }
+            return
+        }
         if(store.value("alert-price","true")!="true")return
-        val a=analysis(s);val t=threshold.toBigDecimalOrNull()?:BigDecimal.ONE
+        val a=analysis(s)
+        if(a.status!=AnalysisStatus.AVAILABLE)return
+        val t=threshold.toBigDecimalOrNull()?:BigDecimal.ONE
         val hits=a.levels.filter {it.satisfied||it.reachable&&it.price.subtract(a.current).abs().ratio(a.current).movePointRight(2)<=t}
         val incoming=hits.map {val key="${s.quote.stock.symbol}-${it.ruleId}-${it.direction}-${it.end}-${it.start}";AlertItem(key,s.quote.stock.symbol,"${s.quote.stock.name} · ${it.label}${if(it.direction==Direction.UP)"上行" else "下行"}：${if(it.satisfied)"若按当前行情收盘满足条件" else "接近条件临界价"} ${it.price}",it.end,store.value("read-$key")=="true")}
         alerts=Watchlist.mergeAlerts(alerts,incoming)

@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.sp
 import cn.yidongchi.app.*
 import cn.yidongchi.core.*
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable fun ForecastScreen(state:AppState) {
     val workspace=state.workspaces.forecast
     val symbol=workspace.symbol
@@ -25,6 +26,10 @@ import cn.yidongchi.core.*
     var compare by workspace.flag("compare")
     var advanced by remember {mutableStateOf(false)}
     var help by remember {mutableStateOf(false)}
+    val scenario=remember(mode,stockChange,indexChange,pathText,indexPath,reset) {
+        runCatching {ForecastInputs.scenario(mode,stockChange,indexChange,pathText,indexPath,reset)}
+    }
+    val flatIndex=scenario.getOrNull()?.let {ForecastInputs.indexSummary(it)=="指数不变"}==true
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
         Section("未来 10 个交易日"){}
         SearchBox(state,{state.select(it,workspace)},workspace)
@@ -38,7 +43,7 @@ import cn.yidongchi.core.*
             }
             if(mode=="固定涨跌"||mode=="逐日路径")OutlinedTextField(stockChange,{stockChange=it},Modifier.fillMaxWidth(),label={Text("个股每日涨跌幅（%）")},singleLine=true)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                FilterChip(indexChange.toBigDecimalOrNull()?.signum()==0,{indexChange="0"},label={Text("指数不变")})
+                FilterChip(flatIndex,{indexChange="0";indexPath=""},label={Text("指数不变")})
                 TextButton(onClick={advanced=!advanced}){Text(if(advanced)"收起设置"else "更多条件")}
             }
             if(advanced||indexChange.toBigDecimalOrNull()?.signum()!=0) {
@@ -54,20 +59,23 @@ import cn.yidongchi.core.*
         val resets=state.resets(symbol)
         val events=state.events.filter{it.symbol==symbol}
         val result=remember(s,mode,stockChange,indexChange,pathText,indexPath,reset,resets,events) {
-            runCatching {Projection.project(s.quote.stock,s.bars,s.indexBars,ForecastInputs.scenario(mode,stockChange,indexChange,pathText,indexPath,reset),resets=resets,events=events)}
+            runCatching {Projection.project(s.quote.stock,s.bars,s.indexBars,scenario.getOrThrow(),resets=resets,events=events)}
         }
         val days=result.getOrNull()
-        if(days==null)Panel {Text(if(result.exceptionOrNull() is NumberFormatException)"请输入有效涨跌幅"else "当前行情无法推演，请刷新后重试",color=Amber)}
+        if(days==null)Panel {Text(when(val e=result.exceptionOrNull()){is NumberFormatException->"请输入有效涨跌幅";is EstimateInputError->e.message!!;else->"数据缺失或行情无效，暂不能推演"},color=Amber)}
         else {
             val first=days.firstOrNull {it.analysis.levels.any {l->l.ruleId!="normal"&&l.satisfied}||it.directions.triggered}
             Panel {
-                Text("$mode · ${if(indexChange.toBigDecimalOrNull()?.signum()==0)"指数不变"else "指数每日 $indexChange%"}",fontWeight=FontWeight.SemiBold)
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-                    Column {Note("首日收盘");Text(days.first().close.money(),fontSize=28.sp,fontWeight=FontWeight.Bold,color=if(mode=="连续跌停")Down else Up)}
-                    Column {Note("第10日收盘");Text(days.last().close.money(),fontSize=28.sp,fontWeight=FontWeight.Bold,color=if(mode=="连续跌停")Down else Up)}
+                Pill(ThresholdCopy.forecastSummary(first?.date,days.map {it.analysis.status}),MaterialTheme.colorScheme.primary)
+                Text("$mode · ${ForecastInputs.indexSummary(scenario.getOrThrow())}",fontWeight=FontWeight.SemiBold)
+                FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                    listOf("首日收盘" to days.first(),"第10日收盘" to days.last()).forEach {(label,d)->
+                        Column { Note("$label · 较起点")
+                            Text("${ForecastInputs.arrow(d.close,s.quote.price)} ${d.close.money()}",fontSize=28.sp,fontWeight=FontWeight.Bold,color=trendColor(d.close.compareTo(s.quote.price)))
+                        }
+                    }
                 }
-                Pill(first?.let{"严重异动条件：${it.date}"}?:"此情景未达严重异动条件",if(first!=null)Up else Accent)
-                val lineColor=if(mode=="连续跌停")Down else Accent
+                val lineColor=trendColor(days.last().close.compareTo(s.quote.price))
                 Canvas(Modifier.fillMaxWidth().height(70.dp)) {
                     val values=days.map{it.close.toFloat()};val low=values.min();val span=(values.max()-low).coerceAtLeast(.01f);val p=Path()
                     values.forEachIndexed{i,v->val x=i*size.width/(values.size-1);val y=size.height-(v-low)/span*(size.height-8);if(i==0)p.moveTo(x,y)else p.lineTo(x,y)}
@@ -82,7 +90,7 @@ import cn.yidongchi.core.*
                         Text("第 ${i+1} 日 · ${d.date.toString().drop(5)}",fontWeight=FontWeight.Bold)
                         Text("情景收盘 ${d.close.money()}",fontWeight=FontWeight.Bold)
                     }
-                    if(d.analysis.levels.isEmpty())Text("该日不适用异动指标",color=Amber)
+                    if(d.analysis.levels.isEmpty()||d.analysis.status==AnalysisStatus.PARTIAL)Text(ThresholdCopy.empty(d.analysis.status),color=Amber)
                     d.analysis.levels.filter{it.ruleId!="normal"}.groupBy{it.ruleId}.forEach {(_,ls)->
                         val up=ls.firstOrNull{it.direction==Direction.UP};val down=ls.firstOrNull{it.direction==Direction.DOWN}
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
@@ -90,7 +98,7 @@ import cn.yidongchi.core.*
                             Text("↑ ${up?.price?.money()?:"—"}",color=Up,fontWeight=FontWeight.SemiBold)
                             Text("↓ ${down?.price?.money()?:"—"}",color=Down,fontWeight=FontWeight.SemiBold)
                         }
-                        if(ls.any{it.satisfied})Pill("达到${if(ls.first().ruleId=="severe10")"10日"else "30日"}价格条件",Up)
+                        if(ls.any{it.satisfied})Pill("情景达到${if(ls.first().ruleId=="severe10")"10日"else "30日"}价格条件",MaterialTheme.colorScheme.primary)
                     }
                     if(d.directions.triggered)Pill("达到同向多次条件",Up)
                     b?.getOrNull(i)?.let{other->Text("不变情景：${other.close.money()}")}

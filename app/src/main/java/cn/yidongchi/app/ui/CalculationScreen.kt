@@ -14,6 +14,7 @@ import cn.yidongchi.core.*
 import java.math.BigDecimal
 import java.time.LocalDate
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable fun CalculationScreen(state:AppState) {
     val context=LocalContext.current
     val s=state.snapshots[state.selected]
@@ -48,22 +49,24 @@ import java.time.LocalDate
                     TextButton(onClick={indexEditor=true}){Text(if(indexChange.toBigDecimalOrNull()?.signum()==0)"调整指数"else "指数 $indexChange%")}
                 }
                 if(replayDate.isNotBlank())Text("历史行情 $replayDate",color=Amber)
-                outcome.exceptionOrNull()?.let{Text(if(it is NumberFormatException)"请输入有效指数幅度"else "当前行情无法计算，请刷新后重试",color=Amber)}
+                outcome.exceptionOrNull()?.let{Text(when(it){is NumberFormatException->"请输入有效指数幅度";is EstimateInputError->it.message!!;else->"数据缺失或行情无效，暂不能计算"},color=Amber)}
             }
             if(a!=null) {
                 Section("严重异动临界价") {
                     val shown=a.levels.filter{ordinary||it.ruleId!="normal"}.groupBy{it.ruleId}.toSortedMap(compareBy{when(it){"severe10"->0;"severe30"->1;else->2}})
-                    if(shown.isEmpty())Panel{Text("该阶段不适用价格指标",color=Amber)}
+                    if(shown.isEmpty())Panel{Text(ThresholdCopy.empty(a.status),color=Amber)}
+                    if(a.status==AnalysisStatus.PARTIAL)Note(ThresholdCopy.empty(a.status),Amber)
                     shown.forEach{(_,levels)->
                         Panel {
                             Text(levels.first().label,fontWeight=FontWeight.Bold,fontSize=18.sp)
-                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(16.dp)) {
-                                levels.forEach{l->Column(Modifier.weight(1f).clickable{expanded=l}) {
+                            FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                                levels.forEach{l->Column(Modifier.widthIn(min=124.dp).clickable{expanded=l}) {
+                                    Text(ThresholdCopy.status(l,nextDay || indexChange.toBigDecimalOrNull()?.signum()!=0),fontSize=14.sp,fontWeight=FontWeight.SemiBold)
                                     Text(if(l.direction==Direction.UP)"上行 ≥"else "下行 ≤",color=MaterialTheme.colorScheme.onSurfaceVariant)
                                     Text(l.price.money(),fontSize=if(state.large)34.sp else 28.sp,fontWeight=FontWeight.Bold,color=if(l.direction==Direction.UP)Up else Down)
                                     val trigger=l.price.ratio(a.previousClose).subtract(BigDecimal.ONE)
-                                    Text("触发涨幅 ${trigger.pct()}",fontSize=14.sp)
-                                    Text(when{l.satisfied->"已达价格条件";!l.reachable->"当日不可达";else->"空间 ${l.price.subtract(a.current).ratio(a.previousClose).movePointRight(2).setScale(2,java.math.RoundingMode.HALF_UP)} 个百分点"},fontSize=14.sp,color=if(l.satisfied)Up else MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("距触发（较现价）${if(l.satisfied)"0.00%" else ThresholdCopy.remaining(l.price,a.current)}",fontSize=14.sp)
+                                    Text("触发涨跌幅（较昨收）${trigger.pct()}",fontSize=13.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
                                 }}
                             }
                         }
@@ -72,7 +75,7 @@ import java.time.LocalDate
                     Row {TextButton(onClick={ordinary=!ordinary}){Text(if(ordinary)"收起3日普通异动"else "3日普通异动")};TextButton(onClick={allWindows=!allWindows}){Text(if(allWindows)"收起窗口"else "全部窗口")}}
                     if(allWindows)a.allLevels.filter{ordinary||it.ruleId!="normal"}.forEach{l->TextButton(onClick={expanded=l}){Text("${l.label} · ${l.start} 起 ${if(l.direction==Direction.UP)"↑"else "↓"} ${l.price.money()}")}}
                     Row {
-                        TextButton(onClick={copyText(context,"${snapshot.quote.stock.name} ${snapshot.quote.stock.code}\n目标 ${a.targetDate}；指数假设 ${a.indexPrice}\n"+a.levels.filter{ordinary||it.ruleId!="normal"}.joinToString("\n"){"${it.label}${if(it.direction==Direction.UP)" ≥ "else " ≤ "}${it.price}"}+"\n行情 ${snapshot.quote.time}；条件估算");state.message="已复制"}){Text("复制结果")}
+                        TextButton(onClick={copyText(context,"${snapshot.quote.stock.name} ${snapshot.quote.stock.code}\n目标 ${a.targetDate}；指数假设 ${a.indexPrice}\n"+a.levels.filter{ordinary||it.ruleId!="normal"}.joinToString("\n"){"${it.label}${if(it.direction==Direction.UP)" ≥ "else " ≤ "}${it.price}"}+"\n个股 ${snapshot.quote.time}；指数 ${snapshot.indexQuote.time}；条件估算，非交易所认定");state.message="已复制"}){Text("复制结果")}
                         TextButton(onClick={resetEditor=true}){Text("数据与重置")}
                         TextButton(onClick={history=!history}){Text("历史回放")}
                     }

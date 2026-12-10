@@ -7,7 +7,8 @@ import java.time.LocalTime
 
 data class CloseProgress(val stage:String,val batch:PoolBatch?=null,val requests:Int=0,val repairs:Int=0)
 
-class AfterCloseUpdater(private val source:AfterCloseSource,private val store:PoolHistoryStore) {
+class AfterCloseUpdater(private val source:AfterCloseSource,private val store:PoolHistoryStore,
+    private val now:()->java.time.LocalDateTime={java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Shanghai"))}) {
     suspend fun update(resets:(String)->ResetDates,force:Boolean=false,rebuild:Boolean=false,today:Boolean=false,onProgress:suspend (CloseProgress)->Unit):PoolBatch {
         var repairs=0
         val initialRequests=source.requestCount
@@ -18,6 +19,7 @@ class AfterCloseUpdater(private val source:AfterCloseSource,private val store:Po
         require(dates.size==1&&quotes.size==4){"指数行情日期不一致，请稍后更新"}
         require(today||quotes.values.all{it.time.toLocalTime()>=LocalTime.of(15,0)}){"收盘行情尚未就绪，请稍后更新"}
         val date=dates.single()
+        TradingCalendar.requireKnown(date)
         if(!today)TradingCalendar.nextDays(date,1)
         val complete=store.complete()
         val intradayStocks=if(today) {
@@ -75,6 +77,13 @@ class AfterCloseUpdater(private val source:AfterCloseSource,private val store:Po
                     val raw=saved[stock.symbol]?:error("未取得个股报价")
                     if(noTrade(raw))throw PoolExcluded("停牌或暂无成交价")
                     val q=MarketParser.quote(stock.symbol,raw)
+                    val iq=quotes.getValue(stock.board.indexSymbol)
+                    if(today) {
+                        val quality=QuoteQuality.state(q.time,iq.time,now())
+                        if(quality==QuoteState.UNSYNCED || quality==QuoteState.STALE || quality==QuoteState.UNKNOWN_CALENDAR ||
+                            (quality==QuoteState.CLOSED && q.time.toLocalDate()!=now().toLocalDate()))
+                            throw EstimateInputError("${quality.label}：个股 ${q.time}，板块指数 ${iq.time}；本次不计入")
+                    }
                     val old=store.history(stock.symbol)
                     val checked=IncrementalHistory.plan(old,q,date,today=today)
                     if(checked is HistoryDecision.Excluded)throw PoolExcluded("停牌或当日无成交")
@@ -94,7 +103,8 @@ class AfterCloseUpdater(private val source:AfterCloseSource,private val store:Po
                     val result=TomorrowPool.calculate(series.stock,series.bars,ix.bars,resets(stock.symbol),today=today)
                     writes+=write
                     if(result.excludedReason!=null)PoolOutcome(issue=result.excludedReason,excluded=true,provider=AfterCloseIndices.label(series.provider))
-                    else PoolOutcome(result=result.takeIf{it.hits.isNotEmpty()},provider=AfterCloseIndices.label(series.provider))
+                    else PoolOutcome(result=result.takeIf{it.hits.isNotEmpty()},provider=AfterCloseIndices.label(series.provider),
+                        stockTime=if(today)q.time else null,indexTime=if(today)iq.time else null)
                 }catch(e:CancellationException){throw e}
                 catch(e:PoolExcluded){PoolOutcome(issue=e.message,excluded=true)}
                 catch(e:Exception){PoolOutcome(issue=e.message?:"更新失败")}

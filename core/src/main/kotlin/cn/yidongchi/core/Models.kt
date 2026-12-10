@@ -24,7 +24,8 @@ data class Bar(val date:LocalDate,val close:BigDecimal,val previousClose:BigDeci
 enum class Direction { UP, DOWN }
 data class ResetDates(val normal:LocalDate?=null,val severe:LocalDate?=null)
 data class PriceLevel(val ruleId:String,val label:String,val direction:Direction,val start:LocalDate,val end:LocalDate,val sessions:Int,val price:BigDecimal,val theoretical:BigDecimal,val deviation:BigDecimal,val threshold:BigDecimal,val reachable:Boolean,val satisfied:Boolean,val basePrice:BigDecimal=BigDecimal.ZERO,val indexStart:BigDecimal=BigDecimal.ZERO,val indexEnd:BigDecimal=BigDecimal.ZERO)
-data class Analysis(val targetDate:LocalDate,val current:BigDecimal,val previousClose:BigDecimal,val indexPrice:BigDecimal,val levels:List<PriceLevel>,val lowerLimit:BigDecimal,val upperLimit:BigDecimal,val allLevels:List<PriceLevel> = levels)
+enum class AnalysisStatus { AVAILABLE, PARTIAL, MISSING_DATA, INAPPLICABLE, ELIGIBILITY_UNKNOWN, CALENDAR_UNKNOWN }
+data class Analysis(val targetDate:LocalDate,val current:BigDecimal,val previousClose:BigDecimal,val indexPrice:BigDecimal,val levels:List<PriceLevel>,val lowerLimit:BigDecimal,val upperLimit:BigDecimal,val allLevels:List<PriceLevel> = levels,val status:AnalysisStatus=AnalysisStatus.AVAILABLE)
 data class OfficialEvent(val id:String,val symbol:String,val date:LocalDate,val kind:String,val direction:Direction?,val sourceUrl:String,val confirmed:Boolean=true,val monitorThrough:LocalDate?=null)
 data class Scenario(val name:String="价格不变",val dailyStockPercent:BigDecimal=BigDecimal.ZERO,val dailyIndexPercent:BigDecimal=BigDecimal.ZERO,val stockPath:List<BigDecimal> = emptyList(),val indexPath:List<BigDecimal> = emptyList(),val limitPath:Int=0,val simulateReset:Boolean=false)
 data class ProjectionDay(val date:LocalDate,val close:BigDecimal,val indexClose:BigDecimal,val analysis:Analysis,val firstTrigger:Boolean,val afterHypotheticalTrigger:Boolean,val directions:DirectionCounts=DirectionCounts(0,0,4))

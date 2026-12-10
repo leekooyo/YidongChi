@@ -43,14 +43,17 @@ class AfterCloseUpdaterTest {
         store.begin(close);store.finish(close)
         val pending=PoolBatch(PoolBasis(day.atTime(15,1),emptyMap()),listOf(stock))
         store.begin(pending)
-        val updater=AfterCloseUpdater(source,store)
+        val updater=AfterCloseUpdater(source,store){day.atTime(14,1)}
         val first=updater.update({ResetDates()},today=true){}
         assertTrue(first.complete)
         assertEquals(day,first.rows.single().targetDate)
         assertEquals("8.1".bd(),first.rows.single().price)
         assertTrue(first.rows.single().hits.any{it.level.ruleId=="severe10"&&it.level.satisfied})
         source.quoteOverride=raw(stock,day).replace("150100","140500")
-        assertTrue(updater.update({ResetDates()},today=true){}.rows.isEmpty())
+        val unsynced=updater.update({ResetDates()},today=true){}
+        assertTrue(unsynced.rows.isEmpty())
+        assertEquals(1,unsynced.failures.size)
+        assertTrue(unsynced.failures.getValue(stock.symbol).issue!!.contains("不同步"))
         assertEquals(2,source.batches)
         assertEquals(listOf(stock.symbol,stock.symbol),source.quotedSymbols)
         assertEquals(0,source.universes)

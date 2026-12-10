@@ -17,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -36,13 +37,14 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 val Up:Color
-    @Composable get()=if(LocalAcrylic.current!=null) GlassUp else Color(0xFFD65345)
+    @Composable get()=if(LocalAcrylic.current!=null || MaterialTheme.colorScheme.surface.luminance()<.2f) GlassUp else Color(0xFFA2342B)
 val Down:Color
-    @Composable get()=if(LocalAcrylic.current!=null) GlassDown else Color(0xFF16856B)
+    @Composable get()=if(LocalAcrylic.current!=null || MaterialTheme.colorScheme.surface.luminance()<.2f) GlassDown else Color(0xFF086650)
 val Amber:Color
-    @Composable get()=if(LocalAcrylic.current!=null) GlassWarning else Color(0xFFA8751A)
+    @Composable get()=if(LocalAcrylic.current!=null || MaterialTheme.colorScheme.surface.luminance()<.2f) GlassWarning else Color(0xFF79530B)
 val Accent:Color
     @Composable get()=if(LocalAcrylic.current!=null) MaterialTheme.colorScheme.primary else Color(0xFF226E65)
+@Composable fun trendColor(sign:Int)=when {sign>0->Up;sign<0->Down;else->MaterialTheme.colorScheme.onSurface}
 fun BigDecimal.money()=setScale(if(scale()>2)3 else 2,RoundingMode.HALF_UP).toPlainString()
 fun BigDecimal.pct()=movePointRight(2).setScale(2,RoundingMode.HALF_UP).toPlainString()+"%"
 fun openLink(context:Context,url:String){context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}
@@ -132,8 +134,16 @@ fun copyText(context:Context,text:String){(context.getSystemService(Context.CLIP
 @Composable fun SnapshotHeader(state:AppState,s:MarketSnapshot) {
     Panel {Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(s.quote.stock.name,fontSize=21.sp,fontWeight=FontWeight.Bold);Note("${s.quote.stock.code} · ${s.quote.stock.board.label}")};IconButton(onClick={if(state.watches.any {it.symbol==s.quote.stock.symbol})state.remove(s.quote.stock.symbol) else state.add(s.quote.stock)}){Icon(if(state.watches.any {it.symbol==s.quote.stock.symbol})Icons.Outlined.Star else Icons.Outlined.StarOutline,"切换自选")}}
         val change=s.quote.price.ratio(s.quote.previousClose).subtract(BigDecimal.ONE)
-        Row(verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(12.dp)){Text(s.quote.price.money(),fontSize=if(state.large)44.sp else 36.sp,fontWeight=FontWeight.Bold,color=if(change.signum()>=0)Up else Down);Text(change.pct(),color=if(change.signum()>=0)Up else Down,modifier=Modifier.padding(bottom=6.dp))}
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Note(s.quote.time.format(DateTimeFormatter.ofPattern("MM-dd HH:mm")));Pill(if(state.errors.containsKey(s.quote.stock.symbol))"缓存估算"else "估算",Amber)}
+        val trend=trendColor(change.signum())
+        Row(verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(12.dp)){Text(s.quote.price.money(),fontSize=if(state.large)44.sp else 36.sp,fontWeight=FontWeight.Bold,color=trend);Text("${ForecastInputs.arrow(s.quote.price,s.quote.previousClose)} ${change.pct()}",color=trend,modifier=Modifier.padding(bottom=6.dp))}
+        val now by produceState(state.marketNow(),state.active) {
+            while(state.active){value=state.marketNow();delay(15_000)}
+        }
+        val quality=QuoteQuality.state(s,now,state.errors.containsKey(s.quote.stock.symbol))
+        val fmt=DateTimeFormatter.ofPattern("MM-dd HH:mm:ss")
+        Note("个股 ${s.quote.time.format(fmt)}  ·  指数 ${s.indexQuote.time.format(fmt)}")
+        Pill("${quality.label} · 条件估算，非正式认定",Amber)
+        if(s.quote.stock.board==Board.STAR)Note("科创板累计偏离与停牌窗口尚待逐例核对，请以交易所公告为准。",Amber)
         state.errors[s.quote.stock.symbol]?.let {Note(it,Amber)}
     }
 }

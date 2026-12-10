@@ -21,20 +21,34 @@ object PriceEngine {
             tick(previous.multiply(one.add(stock.board.limit)),stock.tick,RoundingMode.HALF_UP).max(previous.add(stock.tick))
 
     fun analyze(stock:Stock,bars:List<Bar>,index:List<Bar>,targetDate:LocalDate,indexPrice:BigDecimal,resets:ResetDates=ResetDates()):Analysis {
-        val eligibleBars=SecurityEligibility.apply(stock,bars)
+        if(indexPrice.signum()<=0)throw EstimateInputError("指数点位必须大于零，请调整指数涨跌幅或核对行情")
+        val sourceBar=bars.lastOrNull {it.date==targetDate}
+        if(sourceBar==null) return Analysis(targetDate,BigDecimal.ZERO,BigDecimal.ZERO,indexPrice,emptyList(),BigDecimal.ZERO,BigDecimal.ZERO,status=AnalysisStatus.MISSING_DATA)
+        val eligibleBars=try {SecurityEligibility.apply(stock,bars)} catch(e:CalendarUnavailable) {
+            val (lower,upper)=limits(stock,sourceBar.previousClose)
+            return Analysis(targetDate,sourceBar.close,sourceBar.previousClose,indexPrice,emptyList(),lower,upper,status=AnalysisStatus.CALENDAR_UNKNOWN)
+        }
         val currentBar=eligibleBars.last {it.date==targetDate}
         val indexByDate=index.associateBy {it.date}
         val (lower,upper)=limits(stock,currentBar.previousClose)
-        if(!currentBar.eligible||indexByDate[targetDate]==null) return Analysis(targetDate,currentBar.close,currentBar.previousClose,indexPrice,emptyList(),lower,upper)
+        val status=when {
+            stock.excludedFromDeviation || (!currentBar.eligible && stock.listedOn!=null && runCatching {SecurityEligibility.initialExempt(stock,targetDate)}.getOrDefault(false)) -> AnalysisStatus.INAPPLICABLE
+            indexByDate[targetDate]==null -> AnalysisStatus.MISSING_DATA
+            !currentBar.eligible -> AnalysisStatus.ELIGIBILITY_UNKNOWN
+            else -> AnalysisStatus.AVAILABLE
+        }
+        if(status!=AnalysisStatus.AVAILABLE) return Analysis(targetDate,currentBar.close,currentBar.previousClose,indexPrice,emptyList(),lower,upper,status=status)
         val history=eligibleBars.filter {it.date<=targetDate}.sortedBy {it.date}
         val output=mutableListOf<PriceLevel>()
         val all=mutableListOf<PriceLevel>()
+        var partial=false
         for((ruleId,days) in listOf("normal" to 3,"severe10" to 10,"severe30" to 30)) {
             val reset=(if(ruleId=="normal")resets.normal else resets.severe)?.takeIf {it<=targetDate}
             val candidates=mutableListOf<PriceLevel>()
             for(length in 1..minOf(days,history.size)) {
                 val window=history.takeLast(length)
-                if(window.any {!it.eligible||it.date !in indexByDate} || (reset!=null&&window.first().date<reset)) continue
+                if(window.any {!it.eligible} || (reset!=null&&window.first().date<reset)) continue
+                if(window.any {it.date !in indexByDate}) {partial=true;continue}
                 val ix=index.filter {it.date>=window.first().date&&it.date<=targetDate}.sortedBy {it.date}.toMutableList()
                 ix[ix.lastIndex]=ix.last().copy(close=indexPrice)
                 val beforeGrowth=ExactRatio.growth(window.dropLast(1))
@@ -61,7 +75,8 @@ object PriceEngine {
                 best?.let(output::add)
             }
         }
-        return Analysis(targetDate,currentBar.close,currentBar.previousClose,indexPrice,output,lower,upper,all)
+        return Analysis(targetDate,currentBar.close,currentBar.previousClose,indexPrice,output,lower,upper,all,
+            if(partial)AnalysisStatus.PARTIAL else AnalysisStatus.AVAILABLE)
     }
     fun replay(stock:Stock,bars:List<Bar>,index:List<Bar>,resets:ResetDates):List<Analysis> = bars.takeLast(10).mapNotNull {b->
         val ix=index.firstOrNull {it.date==b.date}?:return@mapNotNull null

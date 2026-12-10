@@ -125,7 +125,7 @@ class PoolScreenTest {
         }
         lateinit var state:AppState
         ui.runOnIdle {
-            state=AppState(ui.activity.application,db,source);state.active=false
+            state=AppState(ui.activity.application,db,source){day.atTime(if(today)14 else 15,1)};state.active=false
             ui.activity.setContent {
                 if(today)YidongApp(state)
                 else PoolScreen(state){}
@@ -146,6 +146,9 @@ class PoolScreenTest {
                     assertEquals("",state.todayPoolError)
                     assertEquals(2,state.todayPoolBatch!!.processed)
                     assertEquals(2,state.todayPoolBatch!!.rows.size)
+                    ui.onNodeWithText("当前已达").assertExists()
+                    ui.onNodeWithText("可达未达").assertExists()
+                    ui.onNodeWithText("当前命中").assertDoesNotExist()
                     assertEquals(close,db.complete())
                     assertNull(db.pending())
 

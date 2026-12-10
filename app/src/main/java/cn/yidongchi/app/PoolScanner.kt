@@ -10,7 +10,8 @@ import java.time.LocalDateTime
 
 data class UniversePage(val total:Int,val stocks:List<Stock>)
 data class PoolBasis(val time:LocalDateTime,val indices:Map<String,List<Bar>>,val provider:String="腾讯公开行情")
-data class PoolOutcome(val result:PoolStock?=null,val issue:String?=null,val excluded:Boolean=false,val provider:String?=null)
+data class PoolOutcome(val result:PoolStock?=null,val issue:String?=null,val excluded:Boolean=false,val provider:String?=null,
+    val stockTime:LocalDateTime?=null,val indexTime:LocalDateTime?=null)
 data class PoolBatch(val basis:PoolBasis,val universe:List<Stock>,val outcomes:Map<String,PoolOutcome> = emptyMap()) {
     val processed get()=outcomes.size
     val failures get()=outcomes.filterValues{it.issue!=null&&!it.excluded}

@@ -50,6 +50,13 @@ import java.time.format.DateTimeFormatter
     var more by remember{mutableStateOf(false)}
     var details by remember{mutableStateOf(false)}
     var expanded by remember{mutableStateOf<String?>(null)}
+    val now by produceState(state.marketNow(),state.active) {
+        while(state.active){value=state.marketNow();kotlinx.coroutines.delay(15_000)}
+    }
+    val oldestQuote=remember(batch){batch?.outcomes?.values?.mapNotNull {out->
+        out.stockTime?.let {t->out.indexTime?.let {minOf(t,it)}}
+    }?.minOrNull()}
+    val live=today && !running && error.isBlank() && oldestQuote!=null && QuoteQuality.state(oldestQuote,oldestQuote,now)==QuoteState.LIVE
     val rows=remember(batch,direction,rule,onlyWatches,state.watches,ascending) {
         TomorrowPool.filtered(batch?.rows?:emptyList(),direction,rule,if(onlyWatches)state.watches.map{it.symbol}.toSet()else null).let{if(ascending)it else it.reversed()}
     }
@@ -60,29 +67,26 @@ import java.time.format.DateTimeFormatter
                 Pill("条件估算",warning)
             }
             if(today) {
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                    Column(Modifier.weight(1f)) {
-                        Text("盘前候选",color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=13.sp)
-                        Text((batch?.universe?.size ?: state.poolBatch?.rows?.size)?.toString() ?: "—",
-                            fontSize=30.sp,fontWeight=FontWeight.Bold)
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text("当前命中",color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=13.sp)
-                        Text(batch?.rows?.size?.toString() ?: "—",fontSize=30.sp,fontWeight=FontWeight.Bold)
-                    }
+                val counts=remember(batch) {batch?.let {TomorrowPool.currentCounts(it.rows)}}
+                Text("范围：上一交易日收盘筛出的候选股，非全市场；按股票去重，不随下方筛选改变",color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=13.sp)
+                FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(20.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                    PoolNumber("前收盘候选",batch?.universe?.size?.toString()?:"—",22)
+                    PoolNumber(if(live||batch==null)"当前已达" else "快照已达",counts?.reached?.toString()?:"—",26)
+                    PoolNumber("可达未达",counts?.reachableOnly?.toString()?:"—",26)
                 }
+                Text("已达指按此价收盘满足估算条件，不代表交易所已认定。",fontSize=13.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
                 FlowRow(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                     Text("全部沪深 A 股")
-                    if(batch!=null)Text("${TradingCalendar.nextDays(batch.basis.time.toLocalDate(),1).first().toString().drop(5)} · 指数不变")
+                    if(batch!=null)Text(runCatching {TradingCalendar.nextDays(batch.basis.time.toLocalDate(),1).single().toString().drop(5)+" · 指数不变"}.getOrElse {it.message?:"交易日历未收录"})
                 }
             }
             if(batch!=null) {
                 val time=batch.basis.time.format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
-                Text(if(today)"列表行情 $time" else "收盘 $time",
+                Text(if(today)"指数批次 $time · ${if(live)"盘中快照" else "非实时快照"}" else "收盘 $time",
                     color=MaterialTheme.colorScheme.onSurfaceVariant)
                 if(today&&(running||error.isNotBlank()))Text("正在显示上次结果",color=warning)
-                else if(!today&&!batch.complete||today&&batch.failures.isNotEmpty())Text("结果未完整",color=warning)
+                else if(!today&&!batch.complete||today&&(batch.failures.isNotEmpty()||batch.processed<batch.universe.size))Text("结果未完整",color=warning)
             }
             val working=progress.batch
             if(progress.stage.isNotBlank()&&(!today||running||progress.stage=="已停止"||batch?.universe?.isEmpty()==true))Text("${progress.stage}${if(running&&working!=null)" ${working.processed}/${working.universe.size}"else ""}",color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -101,7 +105,7 @@ import java.time.format.DateTimeFormatter
                     today -> "更新盘中数据"
                     else -> "更新收盘数据"
                 })}
-                if(batch!=null)TextButton(onClick={details=true}) {Text(if(today)"更新详情" else "命中 ${batch.rows.size} · 详情")}
+                if(batch!=null)TextButton(onClick={details=true}) {Text(if(today)"更新详情" else "候选 ${batch.rows.size} · 详情")}
                 if(!today)Box {
                     TextButton(onClick={more=true},enabled=!state.poolRunning&&!state.poolLoading){Text("更多")}
                     DropdownMenu(expanded=more,onDismissRequest={more=false}) {
@@ -123,7 +127,7 @@ import java.time.format.DateTimeFormatter
                 TextButton(onClick={ascending=!ascending}){Text("所需幅度 ${if(ascending)"↑"else "↓"}")}
             }
         }}
-        if(rows.isEmpty())item{AcrylicPanel{Text(when{batch==null->if(today)"更新盘中数据，查看今日候选" else "收盘后更新，查看明日候选";running->"正在更新";today&&batch.universe.isEmpty()->"没有待更新的候选股";!batch.complete->"更新尚未完成";else->"当前筛选下没有股票"},fontSize=17.sp)}}
+        if(rows.isEmpty())item{AcrylicPanel{Text(when{batch==null->if(today)"更新盘中数据，查看上一交易日收盘筛出的候选" else "收盘后更新，查看明日候选";running->"正在更新";today&&batch.universe.isEmpty()->"没有待更新的候选股";!batch.complete->"更新尚未完成";else->"当前筛选下没有股票"},fontSize=17.sp)}}
         items(rows,key={it.stock.symbol}){row->
             val hit=row.hits.first();val color=if(direction==Direction.UP) {if(acrylic)GlassUp else Up} else {if(acrylic)GlassDown else Down}
             val watched=state.watches.any{it.symbol==row.stock.symbol}
@@ -133,32 +137,37 @@ import java.time.format.DateTimeFormatter
                     Pill(if(hit.level.ruleId=="severe10")"10日"else "30日",color)
                     IconButton(onClick={if(watched)state.remove(row.stock.symbol)else state.add(row.stock)}){Icon(if(watched)Icons.Outlined.Star else Icons.Outlined.StarOutline,if(watched)"移出自选"else "加入自选")}
                 }
-                val required=if(hit.requiredChange.signum()==0) {
-                    if(today)"当前已达" else "零涨跌已达"
-                } else hit.requiredChange.pct()
+                val required=if(hit.level.satisfied)"0.00%" else hit.requiredChange.pct()
+                Text(if(today && hit.level.satisfied)if(live)"当前已达（收盘估算）"else"快照已达（非实时）" else ThresholdCopy.status(hit.level,!today),fontWeight=FontWeight.SemiBold)
                 FlowRow(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement=Arrangement.spacedBy(16.dp),
                     verticalArrangement=Arrangement.spacedBy(8.dp)
                 ) {
-                    PoolNumber("现价",row.price.money(),if(state.large)24 else 18)
                     PoolNumber("触发价",hit.level.price.money(),if(state.large)34 else 27,color)
-                    PoolNumber("所需涨跌幅",required,if(state.large)30 else 24,color)
+                    PoolNumber("距触发（较现价）",required,if(state.large)30 else 24,color)
+                    PoolNumber("现价",row.price.money(),if(state.large)24 else 18)
+                }
+                if(today)batch?.outcomes?.get(row.stock.symbol)?.let {out->
+                    if(out.stockTime!=null && out.indexTime!=null) {
+                        val fmt=DateTimeFormatter.ofPattern("HH:mm:ss")
+                        Note("个股 ${out.stockTime.format(fmt)} · 板块指数 ${out.indexTime.format(fmt)}")
+                    }
                 }
                 if(row.hits.size>1) {
                     TextButton(onClick={expanded=if(expanded==row.stock.symbol)null else row.stock.symbol},contentPadding=PaddingValues(0.dp)){Text(if(expanded==row.stock.symbol)"收起其他条件"else "另有 ${row.hits.size-1} 项条件")}
-                    if(expanded==row.stock.symbol)row.hits.drop(1).forEach{h->Text("${if(h.level.ruleId=="severe10")"10日"else "30日"} · ${h.level.price.money()} · ${if(h.requiredChange.signum()==0)if(today)"当前已达" else "零涨跌已达"else h.requiredChange.pct()}",color=color)}
+                    if(expanded==row.stock.symbol)row.hits.drop(1).forEach{h->Text("${if(h.level.ruleId=="severe10")"10日"else "30日"} · ${h.level.price.money()} · ${if(h.level.satisfied)ThresholdCopy.status(h.level,!today) else "较现价 "+h.requiredChange.pct()}",color=color)}
                 }
             }
         }
     }
     if(details&&batch!=null)AlertDialog(onDismissRequest={details=false},title={Text("更新详情")},text={
         LazyColumn(Modifier.heightIn(max=400.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-            item{Text("失败 ${progress.batch?.failures?.size?:batch.failures.size} · 排除 ${batch.exclusions.size}")}
-            item{Text("${if(today)"按获取时的盘中指数估算" else "假设指数不变"}；公告重置与特殊状态未全面核实。\n排除和失败不等于没有异动。")}
             val detailBatch=progress.batch?:batch
+            item{Text("${if(detailBatch===batch)"显示批次"else"本次更新"}：失败 ${detailBatch.failures.size} · 排除 ${detailBatch.exclusions.size}")}
+            item{Text("${if(today)"按获取时的盘中指数估算" else "假设指数不变"}；公告重置与特殊状态未全面核实。\n排除和失败不等于没有异动。")}
             val issues=detailBatch.outcomes.filterValues{it.issue!=null}
-            items(detailBatch.universe.filter{it.symbol in issues},key={it.symbol}){s->Text("${s.name} ${s.code} · ${if(issues.getValue(s.symbol).excluded)"排除"else "失败"}\n${if(issues.getValue(s.symbol).excluded)"本次不适用" else "行情未能更新"}")}
+            items(detailBatch.universe.filter{it.symbol in issues},key={it.symbol}){s->Text("${s.name} ${s.code} · ${if(issues.getValue(s.symbol).excluded)"排除"else "失败"}\n${issues.getValue(s.symbol).issue?:"行情未能更新"}")}
         }
     },confirmButton={TextButton(onClick={details=false}){Text("关闭")}})
 }

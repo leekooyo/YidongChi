@@ -36,7 +36,7 @@ import java.time.LocalDate
             }
         }
         item {Panel {
-            Text("应用内提醒",fontWeight=FontWeight.Bold);Note("前台提醒 · 接近阈值 ${state.threshold}%")
+            Text("应用内提醒",fontWeight=FontWeight.Bold);Note("前台提醒 · 距触发价不超过现价的 ${state.threshold}%；过期、不同步或非交易时段不新增价格提醒")
             if(visibleAlerts.isEmpty())Text("暂无提醒")
             visibleAlerts.reversed().forEach{a->TextButton(onClick={state.readAlert(a)}){Text("${if(a.read)"已读"else "●"} ${a.text}",color=if(a.read)MaterialTheme.colorScheme.onSurfaceVariant else Amber)}}
         }}
@@ -96,7 +96,10 @@ import java.time.LocalDate
             val analyses=replayAnalyses
             if(analyses==null)Text("正在复算")else {
                 val hits=analyses.map{it.targetDate to it.levels.filter{l->l.ruleId!="normal"&&l.satisfied}}.filter{it.second.isNotEmpty()}
-                if(hits.isEmpty())Text("未发现10/30日条件命中")
+                val valid=analyses.count {it.status==AnalysisStatus.AVAILABLE}
+                if(hits.isEmpty())Text(if(valid==0)"没有可完整复算的目标日，无法判断"else"可完整复算的 ${valid} 日中未达 10/30 日价格条件")
+                val partial=analyses.count {it.status!=AnalysisStatus.AVAILABLE}
+                if(partial>0)Note("$partial 个目标日不适用、资格未核实或数据不完整。",Amber)
                 hits.forEach{(date,levels)->Text("$date · ${levels.map{it.label}.distinct().joinToString("、")}")}
                 val missing=s.bars.takeLast(10).size-analyses.size
                 if(missing>0)Note("$missing 个目标日缺少对应指数，已跳过复算。",Amber)

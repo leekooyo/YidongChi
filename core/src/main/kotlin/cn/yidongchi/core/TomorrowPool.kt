@@ -23,7 +23,7 @@ object TomorrowPool {
         val indexDates=index.map{it.date}.toSet()
         if(relevant.isNotEmpty()) {
             val first=relevant.first().date
-            require(first.year==2026){"指数窗口跨未收录交易日历年份"}
+            (first.year..current.date.year).forEach { TradingCalendar.requireKnown(LocalDate.of(it,1,1)) }
             val expected=generateSequence(first){it.plusDays(1)}.takeWhile{it<=current.date}.filter{TradingCalendar.isTradingDay(it)}
             require(relevant.all{it.date in indexDates}&&expected.all{it in indexDates}){"指数日期不完整，暂不能计算"}
         }
@@ -33,6 +33,13 @@ object TomorrowPool {
             PoolHit(it,if(it.satisfied)BigDecimal.ZERO else it.price.subtract(current.close).ratio(current.close))
         }
         return PoolStock(stock,target,current.close,hits)
+    }
+
+    data class CurrentCounts(val reached:Int,val reachableOnly:Int)
+    fun currentCounts(rows:List<PoolStock>):CurrentCounts {
+        val bySymbol=rows.groupBy {it.stock.symbol}.values.map {group->group.flatMap {it.hits}}
+        return CurrentCounts(bySymbol.count {hits->hits.any {it.level.satisfied}},
+            bySymbol.count {hits->hits.none {it.level.satisfied} && hits.any {it.level.reachable}})
     }
 
     fun filtered(rows:List<PoolStock>,direction:Direction,rule:String?=null,symbols:Set<String>?=null):List<PoolStock> =
