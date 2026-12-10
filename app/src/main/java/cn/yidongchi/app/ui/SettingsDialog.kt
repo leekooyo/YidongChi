@@ -163,6 +163,6 @@ private enum class SettingsPage(val label:String) {
         }
     },enabled=!checking){Text(if(checking)"正在检查" else "检查更新")}
     if(status.isNotBlank())Text(status,color=MaterialTheme.colorScheme.onSurfaceVariant)
-    release?.let{SettingsEntry("查看新版本"){openLink(context,it.url)}}
+    release?.let {r->key(r){UpdateActions(r)}}
     SettingsEntry("查看发布记录"){openLink(context,"$PROJECT_URL/releases")}
 }

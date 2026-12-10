@@ -33,7 +33,7 @@ class GlobalAppearanceTest {
             }
             ui.onNodeWithContentDescription("设置").performClick()
             ui.onNodeWithText("关于",substring=false).performClick()
-            ui.onNodeWithText("版本 0.4.1",substring=false).assertExists()
+            ui.onNodeWithText("版本 ${context.packageManager.getPackageInfo(context.packageName,0).versionName}",substring=false).assertExists()
             ui.onNodeWithText("GitHub",substring=false).assertExists()
             ui.onNodeWithText("检查更新").performClick()
             ui.waitUntil(20000){
