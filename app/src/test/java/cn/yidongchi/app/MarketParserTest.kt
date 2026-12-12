@@ -5,6 +5,18 @@ import org.junit.Test
 import java.time.LocalDate
 
 class MarketParserTest {
+    @Test fun backupMatchesByCodeAndUsesReportedReferenceOnExDividendDay() {
+        val text="""[{"code":"zs_000002","status":0,"hq":[["2026-07-16","4102.48","4070.94","-76.90","-1.85%","4055.39","4135.37"]]},
+            {"code":"cn_600000","status":0,"hq":[["2026-07-16","8.92","8.85","-0.04","-0.45%","8.8","8.99"],
+            ["2026-07-15","9.08","9.31","0.15","1.64%","9.06","9.34"]]}]"""
+        val day=LocalDate.parse("2026-07-16")
+        val bars=SohuHistory.parse(text,"sh600000",day)
+        assertEquals("9.31".bd(),bars.first().close)
+        assertEquals("8.89".bd(),bars.last().previousClose)
+        assertEquals("4070.94".bd(),SohuHistory.parse(text,"sh000002",day).single().close)
+        assertTrue(runCatching{SohuHistory.parse(text,"sz000001",day)}.isFailure)
+        assertTrue(runCatching{SohuHistory.parse(text,"sh600000",day.plusDays(5))}.isFailure)
+    }
     @Test fun quoteUsesExchangeTimestampAndCorrectPriceFields() {
         val fields=MutableList(50){"0"};fields[1]="浦发银行";fields[2]="600000";fields[3]="10.03";fields[4]="10.00";fields[30]="20261109105926";fields[33]="10.05";fields[34]="9.94";fields[47]="11";fields[48]="9"
         val q=MarketParser.quote("sh600000", "v_sh600000=\"${fields.joinToString("~")}\";")

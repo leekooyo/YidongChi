@@ -83,14 +83,13 @@ internal fun AcrylicPanel(
             modifier.fillMaxWidth(),
             shape=RoundedCornerShape(16.dp),
             color=MaterialTheme.colorScheme.surface,
-            border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant),
-            shadowElevation=1.dp
+            border=if(prominent)BorderStroke(1.dp,MaterialTheme.colorScheme.primary.copy(alpha=.18f)) else null
         ) {
-            Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp),content=content)
+            Column(Modifier.padding(horizontal=16.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(8.dp),content=content)
         }
         return
     }
-    val shape=RoundedCornerShape(if(prominent)24.dp else 18.dp)
+    val shape=RoundedCornerShape(16.dp)
     val palette=appearance.palette
     val primary=rgb(palette.primary)
     val secondary=rgb(palette.secondary)
@@ -124,7 +123,7 @@ internal fun AcrylicPanel(
         }
     } else Modifier.background(fill,alpha=.70f+glass*.28f).background(Color(0xFF0C1329).copy(alpha=.35f))
     Column(
-        modifier.fillMaxWidth().clip(shape).then(layer).border(1.dp,edge,shape).padding(16.dp),
+        modifier.fillMaxWidth().clip(shape).then(layer).border(1.dp,edge,shape).padding(horizontal=16.dp,vertical=12.dp),
         verticalArrangement=Arrangement.spacedBy(8.dp),
         content=content
     )

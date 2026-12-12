@@ -15,36 +15,56 @@ class AfterCloseUpdater(private val source:AfterCloseSource,private val store:Po
         val initialRequests=source.requestCount
         suspend fun progress(stage:String,batch:PoolBatch?=null){onProgress(CloseProgress(stage,batch,source.requestCount-initialRequests,repairs));currentCoroutineContext().ensureActive()}
         progress(if(today)"读取盘中行情" else "探测收盘日期")
-        val quotes=source.indexQuotes()
-        val dates=quotes.values.map{it.time.toLocalDate()}.distinct()
-        require(dates.size==1&&quotes.size==4){"指数行情日期不一致，请稍后更新"}
-        require(today||quotes.values.all{it.time.toLocalTime()>=LocalTime.of(15,0)}){"收盘行情尚未就绪，请稍后更新"}
-        val date=dates.single()
-        TradingCalendar.requireKnown(date)
-        if(!today)TradingCalendar.nextDays(date,1)
+        val checkedAt=now()
+        val current=checkedAt.toLocalDate()
+        val last=QuoteQuality.lastSession(current)
         val complete=store.complete()
-        val intradayStocks=if(today) {
-            val closeDate=complete?.basis?.time?.toLocalDate()
-            require(complete?.complete==true && closeDate!=null && closeDate<date &&
-                TradingCalendar.nextDays(closeDate,1).single()==date) {
-                "缺少当天候选名单，请在收盘后更新明日池"
-            }
-            complete.rows.filter{it.targetDate==date}.map{it.stock}.distinctBy{it.symbol}
-        } else null
-        val pending=if(today)null else store.pending()
-        val resume=if(today||force||rebuild) null else pending?.takeIf { it.basis.time.toLocalDate()==date }
-        val cached=if(today||force||rebuild||pending!=null) null else complete?.takeIf { it.basis.time.toLocalDate()==date }
-        val previous=resume?:cached
-        val rebuilding=rebuild||resume?.rebuilding==true
         fun inputs(stocks:List<Stock>)=buildMap {
             for(stock in stocks) {
                 val value=resets(stock.symbol)
                 if(value.normal!=null||value.severe!=null)put(stock.symbol,value)
             }
         }
+        val quotes=try { source.indexQuotes() } catch(e:java.io.IOException) {
+            currentCoroutineContext().ensureActive()
+            if(!today && !force && !rebuild && last!=null && last<current && complete?.complete==true &&
+                complete.basis.time.toLocalDate()==last && complete.basis.time.toLocalTime()>=LocalTime.of(15,0) &&
+                store.pending()==null && complete.resetInputs==inputs(complete.universe)) {
+                progress("行情源不可用 · 显示本地收盘数据",complete)
+                return complete
+            }
+            throw e
+        }
+        val dates=quotes.values.map{it.time.toLocalDate()}.distinct()
+        require(dates.size==1&&quotes.size==4){"指数行情日期不一致，请稍后更新"}
+        require(today||quotes.values.all{it.time.toLocalTime()>=LocalTime.of(15,0)}){"收盘行情尚未就绪，请稍后更新"}
+        val date=dates.single()
+        TradingCalendar.requireKnown(date)
+        require(TradingCalendar.isTradingDay(date)){"行情源返回了非交易日数据"}
+        if(!today)TradingCalendar.nextDays(date,1)
+        else {
+            TradingCalendar.requireKnown(current)
+            require(date==QuoteQuality.lastSession(current)){"尚未取得最近交易日行情"}
+            if(date!=current)require(quotes.values.all { IncrementalHistory.closed(it,date) }){"收盘行情尚未就绪，请稍后更新"}
+        }
+        fun candidates(batch:PoolBatch?):List<Stock>? {
+            if(batch?.complete!=true)return null
+            val closeDate=batch.basis.time.toLocalDate()
+            if(closeDate>=date || TradingCalendar.nextDays(closeDate,1).single()!=date)return null
+            return batch.rows.filter{it.targetDate==date}.map{it.stock}.distinctBy{it.symbol}
+        }
+        val intradayStocks=if(today) {
+            candidates(complete) ?: store.metadata("previous-candidates")?.let { PoolCodec.candidates(it,date) }
+                ?: throw EstimateInputError("缺少 ${date.toString().drop(5)} 的前收盘名单，请到明日池更新收盘数据")
+        } else null
+        val pending=if(today)null else store.pending()
+        val resume=if(today||force||rebuild) null else pending?.takeIf { it.basis.time.toLocalDate()==date }
+        val cached=if(today||force||rebuild||pending!=null) null else complete?.takeIf { it.basis.time.toLocalDate()==date }
+        val previous=resume?:cached
+        val rebuilding=rebuild||resume?.rebuilding==true
         val currentInputs=previous?.let { inputs(it.universe) }
         if(cached!=null && cached.resetInputs==currentInputs) {
-            progress("已是最新收盘数据",cached)
+            progress(if(last!=null && date<last)"行情源仅更新至 $date" else "已是最新收盘数据",cached)
             return cached
         }
         require(complete==null||date>=complete.basis.time.toLocalDate()){"行情源日期早于本地结果，请稍后重试"}
@@ -63,7 +83,13 @@ class AfterCloseUpdater(private val source:AfterCloseSource,private val store:Po
         var provider="tencent"
         val primary=if(today)emptyMap() else try {AfterCloseIndices.symbols.associateWith{index(it,provider).bars}}catch(e:Exception) {
             if(e is CancellationException)throw e
-            provider="eastmoney";AfterCloseIndices.symbols.associateWith{index(it,provider).bars}
+            provider="eastmoney"
+            try {AfterCloseIndices.symbols.associateWith{index(it,provider).bars}}
+            catch(e:java.io.IOException) {
+                currentCoroutineContext().ensureActive()
+                provider="sohu"
+                AfterCloseIndices.symbols.associateWith{index(it,provider).bars}
+            }
         }
         val basis=PoolBasis(quotes.values.maxOf{it.time},primary,AfterCloseIndices.label(provider))
         val stocks=intradayStocks?:previous?.universe?:run { progress("同步证券清单");source.universe() }
@@ -88,6 +114,7 @@ class AfterCloseUpdater(private val source:AfterCloseSource,private val store:Po
                 saved.putAll(incoming)
             }
             progress("本地计算",batch)
+            if(!today && (rebuilding || complete==null))source.prepareHistoryBatch(chunk.map { it.symbol })
             val outcomes=linkedMapOf<String,PoolOutcome>();val writes=mutableListOf<HistoryWrite>()
             for(stock in chunk) {
                 currentCoroutineContext().ensureActive()
@@ -99,8 +126,7 @@ class AfterCloseUpdater(private val source:AfterCloseSource,private val store:Po
                     val iq=quotes.getValue(stock.board.indexSymbol)
                     if(today) {
                         val quality=QuoteQuality.state(q.time,iq.time,now())
-                        if(quality==QuoteState.UNSYNCED || quality==QuoteState.STALE || quality==QuoteState.UNKNOWN_CALENDAR ||
-                            (quality==QuoteState.CLOSED && q.time.toLocalDate()!=now().toLocalDate()))
+                        if(quality==QuoteState.UNSYNCED || quality==QuoteState.STALE || quality==QuoteState.UNKNOWN_CALENDAR)
                             throw EstimateInputError("${quality.label}：个股 ${q.time}，板块指数 ${iq.time}；本次不计入")
                     }
                     val old=store.history(stock.symbol)
@@ -147,6 +173,8 @@ class AfterCloseUpdater(private val source:AfterCloseSource,private val store:Po
             currentCoroutineContext().ensureActive()
             check(inputs(stocks)==frozen) { "重置日期已修改，请继续更新" }
             batch=batch.copy(rebuilding=false)
+            // Retain one small candidate list when the new close replaces its source batch.
+            candidates(complete)?.let { store.metadata("previous-candidates",PoolCodec.candidates(date,it)) }
             store.finish(batch)
             progress("更新完成",batch)
         }

@@ -105,6 +105,8 @@ class PoolScreenTest {
         val source=object:AfterCloseSource {
             override var requestCount=0
             var batches=0
+            val historyGroups=mutableListOf<List<String>>()
+            override fun prepareHistoryBatch(symbols:List<String>) { historyGroups+=symbols }
             override suspend fun indexQuotes():Map<String,Quote>{requestCount++;return indices.associate{s->s.symbol to Quote(s,"4".bd(),"4".bd(),day.atTime(if(today)14 else 15,1),"4".bd(),"4".bd(),null,null)}}
             override suspend fun universe():List<Stock>{
                 check(!today){"intraday update must not load the market universe"}
@@ -148,6 +150,7 @@ class PoolScreenTest {
                     poolAction("更新盘中数据")
                     ui.waitUntil(35_000){state.todayPoolBatch?.complete==true||state.todayPoolError.isNotBlank()}
                     assertEquals("",state.todayPoolError)
+                    assertTrue(source.historyGroups.isEmpty())
                     assertEquals(2,state.todayPoolBatch!!.processed)
                     assertEquals(2,state.todayPoolBatch!!.rows.size)
                     ui.onNodeWithText("当前已达").assertExists()
@@ -244,6 +247,7 @@ class PoolScreenTest {
             ui.waitUntil(35_000){!state.poolRunning}
             assertEquals("",state.poolError);assertTrue(state.poolBatch!!.complete)
             assertEquals(300,state.poolBatch!!.processed);assertNull(db.pending())
+            assertEquals(stocks.map {it.symbol},source.historyGroups.flatten())
         }finally {
             ui.runOnIdle{state.pausePool()}
             ui.waitUntil(35_000){!state.poolRunning}

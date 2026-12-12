@@ -7,6 +7,14 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 
 object PoolCodec {
+    fun candidates(date:LocalDate,stocks:List<Stock>):String=JSONObject()
+        .put("date",date.toString()).put("stocks",JSONArray(stocks.map { stock(it) })).toString()
+    fun candidates(text:String,date:LocalDate):List<Stock>? {
+        val json=JSONObject(text)
+        if(json.getString("date")!=date.toString())return null
+        val stocks=json.getJSONArray("stocks")
+        return List(stocks.length()){stock(stocks.getJSONObject(it))}
+    }
     fun universePage(text:String):UniversePage {
         val data=JSONObject(text).getJSONObject("data")
         val rows=data.getJSONArray("diff")

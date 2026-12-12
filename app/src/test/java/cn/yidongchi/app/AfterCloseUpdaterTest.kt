@@ -7,7 +7,7 @@ import org.junit.Test
 import java.time.LocalDate
 
 class AfterCloseUpdaterTest {
-    private val day=LocalDate.parse("2026-11-09")
+    private var day=LocalDate.parse("2026-11-09")
     private val stock=Stock("sz002086","东方海洋",Board.SZ_MAIN,LocalDate.parse("2007-02-05"))
     private fun raw(s:Stock,day:LocalDate,previous:String="4") :String {
         val f=MutableList(60){"0"};f[1]=s.name;f[3]="4.1";f[4]=previous;f[6]="100";f[30]=day.toString().replace("-","")+"150100";f[33]="4.2";f[34]="3.9";f[47]="4.4";f[48]="3.6"
@@ -18,8 +18,9 @@ class AfterCloseUpdaterTest {
         var repairs=0;var batches=0;var universes=0;var fail=false;var afterQuotes:(suspend ()->Unit)?=null
         var quoteOverride:String?=null
         val quotedSymbols=mutableListOf<String>()
+        var offline=false
         var quoteHour=15
-        override suspend fun indexQuotes():Map<String,Quote>{requestCount++;return AfterCloseIndices.symbols.associateWith{val s=Stock(it,"指数",Watchlist.boardFor(it));Quote(s,"100".bd(),"100".bd(),day.atTime(quoteHour,1),"100".bd(),"100".bd(),null,null)}}
+        override suspend fun indexQuotes():Map<String,Quote>{requestCount++;if(offline)throw java.io.IOException();return AfterCloseIndices.symbols.associateWith{val s=Stock(it,"指数",Watchlist.boardFor(it));Quote(s,"100".bd(),"100".bd(),day.atTime(quoteHour,1),"100".bd(),"100".bd(),null,null)}}
         override suspend fun universe():List<Stock>{universes++;requestCount++;return stocks}
         override suspend fun quotes(stocks:List<Stock>):Map<String,String>{batches++;requestCount++;quotedSymbols.addAll(stocks.map{it.symbol});if(fail)error("报价失败");val rows=stocks.associate{it.symbol to (quoteOverride?:raw(it,day))};afterQuotes?.invoke();return rows}
         override suspend fun repair(stock:Stock,quote:Quote,date:LocalDate,today:Boolean):HistorySeries {repairs++;return HistorySeries(stock.copy(listedOn=this@AfterCloseUpdaterTest.stock.listedOn),"tencent",listOf(Bar(day.minusDays(3),"4".bd(),"4".bd()),Bar(day,"4.1".bd(),"4".bd())))}
@@ -29,6 +30,41 @@ class AfterCloseUpdaterTest {
         val series=stocks.map{HistorySeries(it,"tencent",listOf(Bar(day.minusDays(3),"4".bd(),"4".bd())))}+AfterCloseIndices.symbols.map{HistorySeries(Stock(it,"指数",Watchlist.boardFor(it)),"tencent",listOf(Bar(day.minusDays(3),"100".bd(),"100".bd())))}
         store.write(series.map{HistoryWrite(it,true)})
     }
+    @Test fun saturdayRefreshUsesFridayCloseWithoutInventingSaturdayBars()=runBlocking {
+        day=LocalDate.parse("2026-12-11")
+        val source=Source().apply { quoteOverride=raw(stock,day).replace("~4.1~","~8.1~") }
+        val store=seed()
+        val thursday=day.minusDays(1)
+        store.write(store.histories.values.map { series ->
+            HistoryWrite(series.copy(bars=series.bars.map { it.copy(date=thursday) }),true)
+        })
+        val candidate=TomorrowPool.calculate(stock,listOf(Bar(thursday,"8.1".bd(),"4".bd())),listOf(Bar(thursday,"100".bd(),"100".bd())))
+        val close=PoolBatch(PoolBasis(thursday.atTime(15,1),emptyMap()),listOf(stock),mapOf(stock.symbol to PoolOutcome(candidate)))
+        store.begin(close);store.finish(close)
+        val updater=AfterCloseUpdater(source,store){day.plusDays(1).atTime(10,0)}
+        val friday=updater.update({ResetDates()},today=true){}
+        assertTrue(friday.failures.toString(),friday.complete)
+        assertEquals(day,friday.rows.single().targetDate)
+        assertEquals(close,store.complete())
+        val monday=updater.update({ResetDates()}){}
+        assertTrue(monday.complete)
+        assertEquals(day.plusDays(3),monday.rows.single().targetDate)
+        assertEquals(day,store.history(stock.symbol)!!.bars.last().date)
+        val again=updater.update({ResetDates()},today=true){}
+        assertEquals(friday.rows,again.rows)
+        assertEquals(monday,store.complete())
+        source.quoteOverride=raw(stock,day).replace("150100","143000")
+        assertEquals(1,updater.update({ResetDates()},today=true){}.failures.size)
+        source.offline=true
+        var stage=""
+        assertEquals(monday,updater.update({ResetDates()}){stage=it.stage})
+        assertTrue(stage.contains("本地"))
+        assertTrue(runCatching{updater.update({ResetDates()},force=true){}}.isFailure)
+        source.offline=false
+        val later=AfterCloseUpdater(source,store){day.plusDays(8).atTime(10,0)}
+        assertTrue(runCatching{later.update({ResetDates()},today=true){}}.isFailure)
+    }
+
     @Test fun todayRefreshUsesIntradayQuotesAndLeavesCloseCheckpointAlone()=runBlocking {
         val outsider=stock.copy(symbol="sz002242",name="九阳")
         val source=Source(listOf(stock,outsider)).apply {

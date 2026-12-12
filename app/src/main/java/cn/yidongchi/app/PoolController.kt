@@ -81,8 +81,9 @@ internal class PoolController(
                 else poolProgress=poolProgress.copy(stage="已暂停，可继续更新")
                 throw e
             }
-            catch(e:Exception){reportError(if(e is CalendarUnavailable)e.message!! else when(e.message) {
-                "缺少当天候选名单，请在收盘后更新明日池" -> e.message!!
+            catch(e:Exception){reportError(if(e is EstimateInputError)e.message!! else when(e.message) {
+                "行情源返回了非交易日数据", "尚未取得最近交易日行情",
+                "行情源日期早于本地结果，请稍后重试", "指数行情日期不一致，请稍后更新" -> e.message!!
                 "重置日期已修改，请继续更新", "收盘行情尚未就绪，请稍后更新" -> e.message!!
                 else -> "行情更新失败，请稍后重试"
             })}

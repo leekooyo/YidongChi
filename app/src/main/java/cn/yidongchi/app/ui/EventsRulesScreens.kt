@@ -8,6 +8,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -26,20 +30,14 @@ import java.time.LocalDate
     val visibleAlerts=state.alerts.filter{it.symbol in symbols}
     var recordSymbol by remember{mutableStateOf<String?>(null)}
     LaunchedEffect(symbols){state.ensureWarningData(symbols)}
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal=20.dp).testTag("warning-list"),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(bottom=24.dp)) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal=Gutter).testTag("warning-list"),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(top=12.dp,bottom=24.dp)) {
         item {
-            Section("异动与预警") {
-                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    FilterChip(!state.warningsAll,{state.setWarningScope(false)},label={Text("当前股票")})
-                    FilterChip(state.warningsAll,{state.setWarningScope(true)},label={Text("全部自选")})
-                }
-                if(!state.warningsAll)SearchBox(state,{state.select(it,workspace)},workspace)
-            }
+            Segments(listOf("当前股票","全部自选"),if(state.warningsAll)1 else 0){state.setWarningScope(it==1)}
         }
+        if(!state.warningsAll)item {SearchBox(state,{state.select(it,workspace)},workspace)}
         item {Panel {
-            Text("应用内提醒",fontWeight=FontWeight.Bold)
-            Note("前台提醒 · 距触发价 ≤ ${state.threshold}% · 仅在交易时段行情有效且同步时触发")
-            if(visibleAlerts.isEmpty())Text("暂无提醒")
+            Heading("应用内提醒"){Pill("前台 · ≤ ${state.threshold.ifBlank{"1"}}%")}
+            if(visibleAlerts.isEmpty())Note("暂无提醒")
             visibleAlerts.reversed().forEach{a->TextButton(onClick={state.readAlert(a)}){Text("${if(a.read)"已读"else "●"} ${a.text}",color=if(a.read)MaterialTheme.colorScheme.onSurfaceVariant else Amber)}}
         }}
         if(symbols.isEmpty())item{Panel{Text("暂无自选股票")}}
@@ -50,7 +48,7 @@ import java.time.LocalDate
         var kind by remember{mutableStateOf("severe10")};var direction by remember{mutableStateOf(Direction.UP)};var url by remember{mutableStateOf("")};var error by remember{mutableStateOf("")}
         AlertDialog(onDismissRequest={recordSymbol=null},title={Text("补充已核对事件 · ${target.drop(2)}")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Note("请核对交易所公告后再保存。")
-            OutlinedTextField(date,{date=it},label={Text("交易所确认的事件日 YYYY-MM-DD")})
+            OutlinedTextField(date,{date=it},label={Text("事件日期（年-月-日）")})
             listOf("normal" to "普通异动","severe10" to "10日严重异动","severe30" to "30日严重异动").forEach {(k,t)->FilterChip(kind==k,{kind=k},label={Text(t)})}
             Row{FilterChip(direction==Direction.UP,{direction=Direction.UP},label={Text("上行")});FilterChip(direction==Direction.DOWN,{direction=Direction.DOWN},label={Text("下行")})}
             OutlinedTextField(url,{url=it},label={Text("原公告 HTTPS 链接")});if(error.isNotBlank())Note(error,Up)
@@ -78,15 +76,26 @@ import java.time.LocalDate
         value=withContext(Dispatchers.Default){PriceEngine.replay(s.quote.stock,s.bars,s.indexBars,resets)}
     }
     Column(Modifier.fillMaxWidth().testTag("warning-stock-$symbol"),verticalArrangement=Arrangement.spacedBy(10.dp)) {
-        Text("${s.quote.stock.name} · ${s.quote.stock.code}",fontWeight=FontWeight.Bold)
-        Note("最近10个交易日 · 截至 ${s.indexQuote.time.toLocalDate()}${if(symbol in state.errors)" · 缓存"else ""}")
-        Pill(if(status.contains("不可用"))"事件源不可用"else if(status.contains("正在"))"加载中"else "事件记录待核实",Amber)
-        Row{TextButton(onClick={scope.launch{state.loadEvents(symbol)}}){Text("刷新事件源")};TextButton(onClick=onRecord){Text("按原公告补充确认记录")}}
-        val counts=EventLogic.directionCounts(recent,s.indexBars.map{it.date},s.quote.time.toLocalDate(),s.quote.stock.board,resets.severe)
         Panel {
-            Text("10日内同向普通异动次数",fontWeight=FontWeight.Bold);Text("上行 ${counts.up}/${counts.threshold} · 下行 ${counts.down}/${counts.threshold}")
-            if(counts.triggered)Pill("已确认记录满足同向多次严重异动条件",Up)
-            Pill("按已确认记录计数",Amber)
+            Heading(s.quote.stock.name){Note(s.quote.stock.code)}
+            Note("近10个交易日 · 截至 ${s.indexQuote.time.toLocalDate()}${if(symbol in state.errors)" · 缓存"else ""}")
+            RuleLine()
+            val counts=EventLogic.directionCounts(recent,s.indexBars.map{it.date},s.quote.time.toLocalDate(),s.quote.stock.board,resets.severe)
+            Text("已确认普通异动",fontWeight=FontWeight.SemiBold)
+            Row(Modifier.fillMaxWidth()) {
+                Metric("上行次数","${counts.up} / ${counts.threshold}",Up,align=TextAlign.Start)
+                Metric("下行次数","${counts.down} / ${counts.threshold}",Down)
+            }
+            if(counts.triggered)Pill("已满足同向多次条件",Up)
+            Note(when {
+                status.contains("不可用")->"事件源不可用，记录可能不全"
+                status.contains("正在")->"正在读取记录"
+                else->"行情源记录需核对公告"
+            },Amber)
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                TextButton(onClick={scope.launch{state.loadEvents(symbol)}}){Text("刷新事件源")}
+                TextButton(onClick=onRecord){Text("按原公告补充确认记录")}
+            }
         }
         if(recent.isEmpty())Panel{Text("暂无事件记录")}
         recent.forEach{e->Panel {
@@ -94,7 +103,8 @@ import java.time.LocalDate
             Pill(if(e.confirmed)"用户依据原公告确认"else "行情源候选 · 待核对",if(e.confirmed)Accent else Amber)
             TextButton(onClick={openLink(context,e.sourceUrl)}){Text("查看记录来源")}
         }}
-        Section("近期条件复算") {Panel {
+        Panel {
+            Heading("近期条件复算"){ Pill("条件估算") }
             val analyses=replayAnalyses
             if(analyses==null)Text("正在复算")else {
                 val hits=analyses.map{it.targetDate to it.levels.filter{l->l.ruleId!="normal"&&l.satisfied}}.filter{it.second.isNotEmpty()}
@@ -106,8 +116,7 @@ import java.time.LocalDate
                 val missing=s.bars.takeLast(10).size-analyses.size
                 if(missing>0)Note("$missing 个目标日缺少对应指数，已跳过复算。",Amber)
             }
-            Pill("条件估算",Amber)
-        }}
+        }
     }
 }
 
@@ -115,17 +124,27 @@ import java.time.LocalDate
     val context=LocalContext.current
     val rows=remember {val a=JSONArray(context.assets.open("rules.json").bufferedReader().use{it.readText()});(0 until a.length()).map {a.getJSONObject(it)}}
     var query by rememberSaveable {mutableStateOf("")};var exchange by rememberSaveable {mutableStateOf("全部")};var selectedRule by remember{mutableStateOf<org.json.JSONObject?>(null)}
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal=20.dp),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(bottom=24.dp)) {
-        item {Section("交易规则 · ${rows.size}") {OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),label={Text("搜索板块、条款或关键字")});Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("全部","上交所","深交所").forEach {e->FilterChip(exchange==e,{exchange=e},label={Text(e)})}}}}
-        val filtered=rows.filter {(exchange=="全部"||it.optString("exchange")==exchange)&&(query.isBlank()||it.toString().contains(query,ignoreCase=true))}
-        items(filtered.size) {i->val r=filtered[i];Panel {
-            Pill(r.optString("category"));Text(r.getString("title"),fontWeight=FontWeight.Bold)
-            Note(r.optString("exchange"))
-            Text(r.getString("summary"),maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            
-            
-            TextButton(onClick={selectedRule=r}){Text("查看条款")}
-        }}
+    val exchanges=listOf("全部","上交所","深交所")
+    val filtered=remember(query,exchange){rows.filter {
+        (exchange=="全部"||it.optString("exchange")==exchange) &&
+            (query.isBlank()||it.toString().contains(query.trim(),ignoreCase=true))
+    }}
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal=Gutter),verticalArrangement=Arrangement.spacedBy(10.dp),
+        contentPadding=PaddingValues(top=12.dp,bottom=24.dp)) {
+        item {SearchField(query,{query=it},"搜索板块、条款或关键字")}
+        item {Segments(exchanges,exchanges.indexOf(exchange)){exchange=exchanges[it]}}
+        item {Note(if(filtered.isEmpty())"没有匹配的规则" else "共 ${filtered.size} 条")}
+        items(filtered) {r->
+            Panel(Modifier.clickable(onClickLabel="查看条款"){selectedRule=r}) {
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                    Text(r.optString("exchange"),Modifier.weight(1f),color=Accent,fontWeight=FontWeight.SemiBold)
+                    Note(r.optString("category"))
+                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight,null,tint=muted)
+                }
+                Text(r.getString("title"),fontWeight=FontWeight.Bold)
+                Text(r.getString("summary"),color=muted,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            }
+        }
     }
     selectedRule?.let{r->AlertDialog(onDismissRequest={selectedRule=null},title={Text(r.getString("title"))},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){Text(r.getString("summary"));Text(r.optString("article"));Text("生效 ${r.optString("effectiveDate")}")}},confirmButton={TextButton(onClick={openLink(context,r.getString("sourceUrl"))}){Text("官方原文")}},dismissButton={TextButton(onClick={selectedRule=null}){Text("关闭")}})}
 

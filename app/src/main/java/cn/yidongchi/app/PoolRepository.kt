@@ -29,7 +29,7 @@ class PoolRepository(private val directory:File,private val request:((String,Boo
         PoolUniverse.collect {page->PoolCodec.universePage(fetch("https://push2.eastmoney.com/api/qt/clist/get?pn=$page&pz=100&po=1&np=1&fltt=2&invt=2&fid=f12&fs=m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23&fields=f12,f13,f14"))}
     }
     internal suspend fun history(symbol:String,date:LocalDate,provider:String,fresh:Boolean=false):List<Bar> {
-        val source=if(provider=="腾讯公开行情")"tencent"else "eastmoney"
+        val source=AfterCloseIndices.provider(provider)
         val cache=File(directory,"$date-$source-$symbol.json")
         fun parse(text:String)=if(source=="tencent")MarketParser.daily(symbol,text)else MarketParser.eastDaily(symbol,text)
         if(!fresh&&cache.isFile)return parse(cache.readText())

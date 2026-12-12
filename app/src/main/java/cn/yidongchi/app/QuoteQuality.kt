@@ -17,14 +17,25 @@ object QuoteQuality {
     private val maxSkew=Duration.ofSeconds(60)
     private val morning=LocalTime.of(9,30)..LocalTime.of(11,30)
     private val afternoon=LocalTime.of(13,0)..LocalTime.of(15,0)
+    fun lastSession(date:java.time.LocalDate):java.time.LocalDate? {
+        var last=date
+        while(TradingCalendar.supported(last) && !TradingCalendar.isTradingDay(last))last=last.minusDays(1)
+        return last.takeIf(TradingCalendar::supported)
+    }
+
     fun state(stock:LocalDateTime,index:LocalDateTime,now:LocalDateTime):QuoteState {
-        if(stock.toLocalDate()!=index.toLocalDate() || stock>now || index>now ||
-            Duration.between(stock,index).abs()>maxSkew)return QuoteState.UNSYNCED
+        if(stock.toLocalDate()!=index.toLocalDate() || stock>now || index>now)return QuoteState.UNSYNCED
+        // Providers timestamp final quotes separately. Require two actual closes on the latest session.
+        if(stock.toLocalDate()<now.toLocalDate() && !TradingCalendar.isTradingDay(now.toLocalDate())) {
+            val last=lastSession(now.toLocalDate())?:return QuoteState.UNKNOWN_CALENDAR
+            return if(stock.toLocalDate()==last && minOf(stock,index).toLocalTime()>=afternoon.endInclusive)
+                QuoteState.CLOSED else QuoteState.STALE
+        }
+        if(Duration.between(stock,index).abs()>maxSkew)return QuoteState.UNSYNCED
         if(!TradingCalendar.supported(now.toLocalDate()))return QuoteState.UNKNOWN_CALENDAR
         if(!TradingCalendar.isTradingDay(now.toLocalDate()) || (now.toLocalTime() !in morning && now.toLocalTime() !in afternoon)) {
-            var last=if(now.toLocalTime()<morning.start)now.toLocalDate().minusDays(1) else now.toLocalDate()
-            while(TradingCalendar.supported(last)&&!TradingCalendar.isTradingDay(last))last=last.minusDays(1)
-            if(!TradingCalendar.supported(last))return QuoteState.UNKNOWN_CALENDAR
+            val date=if(now.toLocalTime()<morning.start)now.toLocalDate().minusDays(1) else now.toLocalDate()
+            val last=lastSession(date)?:return QuoteState.UNKNOWN_CALENDAR
             return if(stock.toLocalDate()<last)QuoteState.STALE else QuoteState.CLOSED
         }
         return if(Duration.between(minOf(stock,index),now)>maxAge)QuoteState.STALE else QuoteState.LIVE
@@ -53,6 +64,12 @@ object ThresholdCopy {
             statuses.all {it==AnalysisStatus.INAPPLICABLE} -> "情景期间不适用价格指标"
             else -> "此情景未达严重异动条件"
         }
+    }
+    /** Signed change from the selected quote, even when a threshold has already been crossed. */
+    fun fromQuote(target:BigDecimal,quote:BigDecimal):String {
+        if(quote.signum()<=0)return "—"
+        val percent=(target-quote).movePointRight(2).divide(quote,2,RoundingMode.HALF_UP)
+        return (if(percent.signum()>0)"+" else "")+percent.toPlainString()+"%"
     }
     fun remaining(target:BigDecimal,current:BigDecimal)=target.subtract(current).ratio(current)
         .movePointRight(2).setScale(2,RoundingMode.HALF_UP).toPlainString()+"%"

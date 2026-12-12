@@ -54,8 +54,8 @@ private enum class SettingsPage(val label:String) {
                     when(page) {
                         SettingsPage.Main -> {
                             SettingsEntry("外观",state.acrylic.preset.label){page=SettingsPage.Appearance}
-                            SettingsEntry("提醒","价格与行情提醒"){page=SettingsPage.Alerts}
-                            SettingsEntry("数据管理","自选与设置备份"){page=SettingsPage.Data}
+                            SettingsEntry("提醒"){page=SettingsPage.Alerts}
+                            SettingsEntry("数据管理"){page=SettingsPage.Data}
                             SettingsEntry("关于","版本 $version"){page=SettingsPage.About}
                         }
                         SettingsPage.Appearance -> {
@@ -65,7 +65,7 @@ private enum class SettingsPage(val label:String) {
                                     FilterChip(state.theme==key,{state.setting("theme",key)},label={Text(label)})
                                 }
                             }
-                            SettingsEntry("亚克力外观 · ${state.acrylic.preset.label}","预设与自定义配色"){acrylicEditor=true}
+                            SettingsEntry("亚克力外观 · ${state.acrylic.preset.label}"){acrylicEditor=true}
                             SettingsSwitch("放大价格数字",state.large){state.setting("large",it.toString())}
                         }
                         SettingsPage.Alerts -> {
@@ -116,14 +116,12 @@ private enum class SettingsPage(val label:String) {
 
 @Composable private fun SettingsEntry(title:String,subtitle:String?=null,onClick:()->Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(role=Role.Button,onClick=onClick).padding(vertical=8.dp),
+        Modifier.fillMaxWidth().clickable(role=Role.Button,onClick=onClick).heightIn(min=48.dp),
         horizontalArrangement=Arrangement.spacedBy(12.dp),
         verticalAlignment=Alignment.CenterVertically
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(title,style=MaterialTheme.typography.bodyLarge,fontWeight=FontWeight.Medium)
-            if(subtitle!=null)Text(subtitle,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        Text(title,Modifier.weight(1f),style=MaterialTheme.typography.bodyLarge,fontWeight=FontWeight.Medium)
+        if(subtitle!=null)Text(subtitle,style=MaterialTheme.typography.bodyMedium,color=muted)
         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight,null)
     }
 }

@@ -27,19 +27,18 @@ import cn.yidongchi.core.*
             state.store.put("group","全部")
         }
     }
-    val now by produceState(state.marketNow(),state.active) {
-        while(state.active){value=state.marketNow();kotlinx.coroutines.delay(15_000)}
-    }
+    val now=marketClock(state)
     val list=state.watches.filter {state.group=="全部"||it.group==state.group}.let {items->when(state.sort){"名称"->items.sortedBy {it.name};"临界距离"->items.sortedBy {w->state.snapshots[w.symbol]?.let {s->state.analysis(s).levels.minOfOrNull {it.price.subtract(s.quote.price).abs().ratio(s.quote.price)}}};else->items.sortedByDescending {it.pinned}}}.filter {w->when(state.filter){"临界附近"->state.snapshots[w.symbol]?.let {s->state.analysis(s).levels.any {it.reachable&&it.price.subtract(s.quote.price).abs().ratio(s.quote.price)<".03".bd()}}?:false;"近期异动"->state.snapshots[w.symbol]?.let {state.recent(it).isNotEmpty()}?:false;"数据待核实"->state.snapshots[w.symbol]?.let {s->
             QuoteQuality.needsReview(QuoteQuality.state(s,now,w.symbol in state.errors),state.analysis(s).status)
         }?:true;else->true}}
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal=20.dp).testTag("watchlist"),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(bottom=24.dp)) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal=Gutter).testTag("watchlist"),verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=24.dp)) {
         item { SearchBox(state,onOpen) }
         if(state.watches.isNotEmpty())item {
             Row(verticalAlignment=Alignment.CenterVertically) {
-                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                    listOf("全部","临界附近","近期异动","数据待核实").forEach { f ->
-                        FilterChip(state.filter==f,{state.filter=f},label={Text(f)})
+                Box(Modifier.weight(1f)) {
+                    val filters=listOf("全部","临界附近","近期异动","数据待核实")
+                    Segments(listOf("全部","临界附近","近期异动","待核实"),filters.indexOf(state.filter)) {
+                        state.filter=filters[it]
                     }
                 }
                 Box {
@@ -70,7 +69,9 @@ import cn.yidongchi.core.*
         if(list.isEmpty())item {
             Column(Modifier.fillMaxWidth().padding(vertical=48.dp),horizontalAlignment=Alignment.CenterHorizontally,
                 verticalArrangement=Arrangement.spacedBy(10.dp)) {
-                Icon(Icons.Outlined.StarOutline,null,Modifier.size(36.dp),tint=MaterialTheme.colorScheme.primary)
+                Surface(shape=androidx.compose.foundation.shape.CircleShape,color=Accent.copy(alpha=.10f)) {
+                    Icon(Icons.Outlined.StarOutline,null,Modifier.padding(18.dp).size(34.dp),tint=Accent)
+                }
                 Text(if(state.watches.isEmpty())"先关注一只股票" else "当前筛选下没有股票",fontSize=19.sp,fontWeight=FontWeight.SemiBold)
                 if(state.watches.isEmpty())Note("搜索名称或代码，也可以从候选池点星号添加")
                 else TextButton(onClick={state.filter="全部";state.group="全部";state.store.put("group","全部")}) { Text("清除筛选") }
@@ -79,28 +80,46 @@ import cn.yidongchi.core.*
         items(list,key={it.symbol}) {w->
             val s=state.snapshots[w.symbol]
             Panel(Modifier.clickable {onOpen(w.symbol)}) {
-                Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(s?.quote?.stock?.name?:w.name,fontWeight=FontWeight.Bold,fontSize=18.sp);Note("${w.symbol.drop(2)} · ${w.group}${if(w.pinned)" · 置顶" else ""}")};if(s!=null)Text(s.quote.price.money(),fontWeight=FontWeight.Bold,fontSize=22.sp);IconButton(onClick={editing=w}){Icon(Icons.Outlined.MoreHoriz,"管理自选")}}
-                if(s!=null){val a=state.analysis(s)
-                    if(a.status!=AnalysisStatus.AVAILABLE)Note(ThresholdCopy.empty(a.status),Amber)
-                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(16.dp)) {
-                        listOf("severe10" to "10日严重异动","severe30" to "30日严重异动").forEach{(rule,label)->Column(Modifier.weight(1f)) {
-                            Text(label,fontSize=14.sp)
-                            val up=a.levels.firstOrNull{it.ruleId==rule&&it.direction==Direction.UP}
-                            val down=a.levels.firstOrNull{it.ruleId==rule&&it.direction==Direction.DOWN}
-                            Text("↑ ${up?.price?.money()?:"—"}",color=Up,fontSize=18.sp,fontWeight=FontWeight.SemiBold)
-                            Text("↓ ${down?.price?.money()?:"—"}",color=Down,fontSize=18.sp,fontWeight=FontWeight.SemiBold)
-                        }}
+                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                    Column(Modifier.weight(1.5f)) {
+                        Text(s?.quote?.stock?.name?:w.name,fontWeight=FontWeight.Bold,fontSize=18.sp)
+                        Note(listOfNotNull(w.symbol.drop(2),w.group.takeUnless{it=="默认"},if(w.pinned)"置顶" else null,if(w.muted)"静音" else null).joinToString(" · "))
                     }
-                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-                        val fmt=java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm:ss")
-                        Column(Modifier.weight(1f)){
-                            Note(if(s.quote.time==s.indexQuote.time)"个股与指数 ${s.quote.time.format(fmt)}"
-                                else "个股 ${s.quote.time.format(fmt)} · 指数 ${s.indexQuote.time.format(fmt)}")
-                            Note(QuoteQuality.state(s,now,w.symbol in state.errors).label+if(w.muted)" · 静音"else "")
+                    if(s!=null) {
+                        val q=s.quote
+                        val tone=trendColor(q.price.compareTo(q.previousClose))
+                        Column(Modifier.weight(1f)) {
+                            NumberText(q.price.money(),if(state.large)28 else 22,tone)
+                            NumberText(ThresholdCopy.fromQuote(q.price,q.previousClose),15,tone)
                         }
-                        val recent=state.recent(s).size
-                        if(recent>0)Pill("近期记录 $recent",Amber)
                     }
+                    IconButton(onClick={editing=w}){Icon(Icons.Outlined.MoreHoriz,"管理自选")}
+                }
+                if(s!=null){
+                    val a=state.analysis(s)
+                    if(a.status!=AnalysisStatus.AVAILABLE)Note(ThresholdCopy.empty(a.status),Amber)
+                    RuleLine()
+                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        Text("临界价",Modifier.weight(1f),color=muted,fontSize=14.sp)
+                        for(label in listOf("10日","30日"))Text(label,Modifier.weight(1f),color=muted,fontSize=14.sp,
+                            textAlign=androidx.compose.ui.text.style.TextAlign.End)
+                    }
+                    for(direction in Direction.entries) {
+                        val up=direction==Direction.UP
+                        val color=if(up)Up else Down
+                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
+                            Text(if(up)"上行 ≥" else "下行 ≤",Modifier.weight(1f),fontSize=14.sp,color=color)
+                            for(rule in listOf("severe10","severe30")) {
+                                val level=a.levels.firstOrNull{it.ruleId==rule && it.direction==direction}
+                                NumberText(level?.price?.money()?:"—",if(state.large)22 else 18,color,Modifier.weight(1f))
+                            }
+                        }
+                    }
+                    Note(quoteTimes(s.quote.time,s.indexQuote.time))
+                    val quality=QuoteQuality.state(s,now,w.symbol in state.errors)
+                    if(quality!=QuoteState.LIVE && quality!=QuoteState.CLOSED)Note(quality.label,Amber)
+                    val recent=state.recent(s).size
+                    if(recent>0)Pill("近期记录 $recent",Amber)
                 }else Note(state.errors[w.symbol]?:"等待刷新行情",Amber)
             }
         }

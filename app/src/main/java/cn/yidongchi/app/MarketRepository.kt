@@ -11,6 +11,21 @@ import java.net.URLEncoder
 import java.nio.charset.Charset
 import java.time.LocalDate
 
+/** Refresh both prices on a rest day without downloading the same daily history again. */
+internal fun restDaySnapshot(q:Quote,iq:Quote,old:MarketSnapshot,current:LocalDate):MarketSnapshot? {
+    val date=q.time.toLocalDate()
+    if(date>=current || date!=QuoteQuality.lastSession(current) || TradingCalendar.isTradingDay(current))return null
+    if(!IncrementalHistory.closed(q,date)||!IncrementalHistory.closed(iq,date)||q.volume.signum()<=0)return null
+    fun matches(previous:Quote,bars:List<Bar>,fresh:Quote)=
+        previous.stock.symbol==fresh.stock.symbol && previous.time.toLocalDate()==date &&
+            bars.lastOrNull()?.date==date && bars.last().previousClose.compareTo(fresh.previousClose)==0
+    if(!matches(old.quote,old.bars,q)||!matches(old.indexQuote,old.indexBars,iq))return null
+    val stock=q.stock.copy(listedOn=old.quote.stock.listedOn)
+    val quote=q.copy(stock=stock)
+    return MarketSnapshot(quote,iq,MarketParser.withQuote(old.bars,quote),MarketParser.withQuote(old.indexBars,iq,true),
+        old.provider,notes="收盘报价已刷新，沿用同日历史日线")
+}
+
 class MarketRepository {
     private val historyLocks=Array(64) { Mutex() }
     private val historyCache=java.util.concurrent.ConcurrentHashMap<String,Pair<Long,List<Bar>>>()
@@ -37,19 +52,22 @@ class MarketRepository {
         val conn=URL(url).openConnection() as HttpURLConnection
         conn.connectTimeout=12_000;conn.readTimeout=15_000
         conn.setRequestProperty("User-Agent","Mozilla/5.0")
-        conn.setRequestProperty("Referer","https://gu.qq.com/")
+        if(conn.url.host.endsWith(".gtimg.cn"))conn.setRequestProperty("Referer","https://gu.qq.com/")
         return try {onOpened(conn);conn.inputStream.use {String(it.readBytes(),if(gbk)Charset.forName("GBK") else Charsets.UTF_8)}} finally {conn.disconnect()}
     }
-    suspend fun load(symbol:String):MarketSnapshot=withContext(Dispatchers.IO) {
+    suspend fun load(symbol:String,local:MarketSnapshot?=null):MarketSnapshot=withContext(Dispatchers.IO) {
         val index=Watchlist.boardFor(symbol).indexSymbol
         val quotes=get("https://qt.gtimg.cn/q=$symbol,$index",true).split(';').filter {it.contains("~")}
         val rawQuote=MarketParser.quote(symbol,quotes.first {it.contains("v_$symbol=")})
+        val iq=MarketParser.quote(index,quotes.first {it.contains("v_$index=")})
+        if(local!=null)restDaySnapshot(rawQuote,iq,local,LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")))?.let {
+            return@withContext it
+        }
         val stock=metadataCache[symbol]?:try {
             val secid=(if(symbol.startsWith("sh"))"1." else "0.")+symbol.drop(2)
             MarketParser.stockMetadata(rawQuote.stock,get("https://push2.eastmoney.com/api/qt/stock/get?secid=$secid&fields=f189")).also {metadataCache[symbol]=it}
         }catch(e:Exception) {if(e is CancellationException)throw e;rawQuote.stock}
         val q=rawQuote.copy(stock=stock.copy(name=rawQuote.stock.name,excludedFromDeviation=rawQuote.stock.excludedFromDeviation))
-        val iq=MarketParser.quote(index,quotes.first {it.contains("v_$index=")})
         if(q.time.toLocalDate()!=iq.time.toLocalDate()) throw EstimateInputError("行情不同步：个股 ${q.time}，指数 ${iq.time}，本次不计算")
         suspend fun history(s:String):List<Bar> = historyLocks[s.hashCode() and 63].withLock {
             val now=System.nanoTime()
@@ -63,10 +81,25 @@ class MarketRepository {
         catch(e:Exception) {
             if(e is CancellationException)throw e
             provider="腾讯即时报价 / 东方财富前复权日线"
-            coroutineScope {
-                fun daily(s:String)=async {val secid=(if(s.startsWith("sh"))"1." else "0.")+s.drop(2)
-                    MarketParser.eastDaily(s,get("https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=$secid&klt=101&fqt=1&beg=20260101&end=20500101&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61"))}
-                val a=daily(symbol);val b=daily(index);a.await() to b.await()
+            try {
+                coroutineScope {
+                    fun daily(s:String)=async {val secid=(if(s.startsWith("sh"))"1." else "0.")+s.drop(2)
+                        MarketParser.eastDaily(s,get("https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=$secid&klt=101&fqt=1&beg=20260101&end=20500101&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61"))}
+                    val a=daily(symbol);val b=daily(index);a.await() to b.await()
+                }
+            } catch(alternate:Exception) {
+                if(alternate is CancellationException)throw alternate
+                currentCoroutineContext().ensureActive()
+                val date=q.time.toLocalDate()
+                val text=get(SohuHistory.url(listOf(symbol,index),date))
+                provider=SohuHistory.label
+                fun series(symbol:String,quote:Quote):List<Bar> {
+                    val data=SohuHistory.parse(text,symbol,date)
+                    val last=data.last()
+                    require(last.date==date || last.close.compareTo(quote.previousClose)==0){"历史行情未衔接"}
+                    return data
+                }
+                series(symbol,q) to series(index,iq)
             }
         }
         val bars=MarketParser.withQuote(pair.first,q).let {history->
@@ -74,7 +107,8 @@ class MarketRepository {
         };val ix=MarketParser.withQuote(pair.second,iq,true)
         require(bars.size>=2&&ix.size>=2){"历史日线不足，暂时不能推算"}
         // 不补造停牌日；有历史停牌或参考价不全时维持条件估算标记。
-        MarketSnapshot(q,iq,bars,ix,provider)
+        if(provider==SohuHistory.label)MarketSnapshot(q,iq,bars,ix,provider,notes="历史按搜狐收盘价和涨跌额估算")
+        else MarketSnapshot(q,iq,bars,ix,provider)
     }
     suspend fun search(text:String):List<Stock> = withContext(Dispatchers.IO + MarketPriority.INTERACTIVE) {
         Watchlist.symbolFrom(text)?.let {return@withContext listOf(Stock(it,it.drop(2),Watchlist.boardFor(it)))}

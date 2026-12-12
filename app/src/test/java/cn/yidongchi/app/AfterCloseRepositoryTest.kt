@@ -45,6 +45,20 @@ class AfterCloseRepositoryTest {
         assertEquals(100,urls.single().substringAfter("q=").split(',').size)
     }
 
+    @Test fun backupFetchesIndexGroupOnceAndDoesNotMixSymbols()=runBlocking {
+        val source=AfterCloseRepository(Files.createTempDirectory("paired-index").toFile()) { url,_ ->
+            assertTrue(url.startsWith("https://q.stock.sohu.com/hisHq?"))
+            AfterCloseIndices.symbols.reversed().joinToString(",", "[", "]") { symbol ->
+                val code=symbol.drop(2)
+                """{"code":"zs_$code","status":0,"hq":[["2026-11-09","2","$code","0","0%","1","3"]]}"""
+            }
+        }
+        for(symbol in AfterCloseIndices.symbols) {
+            val series=source.indexHistory(symbol,"sohu",date)
+            assertEquals(symbol.drop(2).bd(),series.bars.single().close)
+        }
+        assertEquals(1,source.requestCount)
+    }
     @Test fun cooldownOnlyAppliesToTransportFailures() {
         var time=0L
         val health=HistoryHealth { time }

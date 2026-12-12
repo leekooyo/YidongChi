@@ -17,6 +17,33 @@ class AccuracyPresentationTest {
         assertEquals(QuoteState.CLOSED,QuoteQuality.state(now,now,now.withHour(17)))
         assertEquals(QuoteState.STALE,QuoteQuality.state(now.minusDays(1),now.minusDays(1),now.withHour(17)))
     }
+    @Test fun restDayReusesOnlyMatchingPairedHistoryAndFreshFinalQuotes() {
+        val date=java.time.LocalDate.parse("2026-12-11")
+        val stock=Stock("sh600000","样本",Board.SH_MAIN)
+        val q=Quote(stock,"10".bd(),"9".bd(),date.atTime(15,1),"11".bd(),"9".bd(),"11".bd(),"8".bd(),"25".bd())
+        val iq=q.copy(stock=stock.copy(symbol=stock.board.indexSymbol))
+        val bars=listOf(Bar(date.minusDays(1),"9".bd(),"8".bd()),Bar(date,"9.8".bd(),"9".bd()))
+        val old=MarketSnapshot(q.copy(price="9.8".bd()),iq,bars,bars)
+        val saturday=date.plusDays(1)
+        assertNull(restDaySnapshot(q,iq,old,date))
+        assertNull(restDaySnapshot(q.copy(previousClose="7".bd()),iq,old,saturday))
+        assertNull(restDaySnapshot(q,iq.copy(time=date.atTime(14,59)),old,saturday))
+        assertNull(restDaySnapshot(q,iq,old.copy(indexBars=bars.dropLast(1)),saturday))
+        assertNull(restDaySnapshot(q,iq,old,saturday.plusWeeks(1)))
+        val result=restDaySnapshot(q,iq,old,saturday)!!
+        assertEquals(q,result.quote)
+        assertEquals(q.price,result.bars.last().close)
+        assertEquals(2,result.bars.size)
+        assertEquals(QuoteState.CLOSED,QuoteQuality.state(result,saturday.atTime(12,0)))
+    }
+    @Test fun weekendRequiresLastSessionAndBothCloses() {
+        val friday=LocalDateTime.parse("2026-12-11T15:00:00")
+        for(off in listOf(friday.plusDays(1),friday.plusDays(2))) {
+            assertEquals(QuoteState.CLOSED,QuoteQuality.state(friday,friday.plusHours(1),off))
+            assertEquals(QuoteState.STALE,QuoteQuality.state(friday.minusMinutes(1),friday,off))
+            assertEquals(QuoteState.STALE,QuoteQuality.state(friday.minusDays(1),friday.minusDays(1),off))
+        }
+    }
     @Test fun unverifiedOrCachedDataCannotBecomeLiveAlerts() {
         val stock=Stock("sh600000","样本",Board.SH_MAIN)
         val quote=Quote(stock,"10".bd(),"10".bd(),now,"10".bd(),"10".bd(),null,null)
@@ -38,6 +65,15 @@ class AccuracyPresentationTest {
         assertEquals("↓",ForecastInputs.arrow("9".bd(),"10".bd()))
         assertEquals("↑",ForecastInputs.arrow("11".bd(),"10".bd()))
         assertEquals("→",ForecastInputs.arrow("10".bd(),"10.0".bd()))
+    }
+    @Test fun percentagesKeepSnapshotAsOriginIncludingCrossedLevels() {
+        val base="10".bd()
+        assertEquals("+21.00%",ThresholdCopy.fromQuote("12.10".bd(),base))
+        assertEquals("-5.00%",ThresholdCopy.fromQuote("9.5".bd(),base))
+        assertEquals("0.00%",ThresholdCopy.fromQuote(base,base))
+        assertEquals("+6.18%",ThresholdCopy.fromQuote("4.64".bd(),"4.37".bd()))
+        assertEquals("-0.13%",ThresholdCopy.fromQuote("7.99".bd(),"8".bd()))
+        assertEquals("—",ThresholdCopy.fromQuote(base,"0".bd()))
     }
     @Test fun currentAndProjectedStatusNameWhatWasMeasured() {
         val day=now.toLocalDate()

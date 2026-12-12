@@ -38,6 +38,7 @@ class ScreenshotDisplayTest {
         ui.onNodeWithText("4.55").performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("次日",substring=true).performScrollTo().performClick()
         ui.onNodeWithText("4.64").performScrollTo().assertIsDisplayed()
+        ui.onAllNodesWithText("+6.18%")[0].performScrollTo().assertIsDisplayed()
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         File(context.getExternalFilesDir(null),"east-ocean-next.png").outputStream().use {ui.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG,100,it)}
     }

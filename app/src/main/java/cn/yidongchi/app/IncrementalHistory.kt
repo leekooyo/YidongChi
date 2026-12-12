@@ -37,6 +37,14 @@ object IncrementalHistory {
 
 object AfterCloseIndices {
     val symbols=listOf("sh000002","sz399107","sh000688","sz399102")
-    fun provider(label:String)=if(label=="腾讯公开行情"||label=="tencent")"tencent"else "eastmoney"
-    fun label(provider:String)=if(provider=="tencent")"腾讯公开行情"else "腾讯即时报价 / 东方财富前复权日线"
+    fun provider(label:String)=when(label) {
+        "腾讯公开行情","tencent" -> "tencent"
+        SohuHistory.label,"sohu" -> "sohu"
+        else -> "eastmoney"
+    }
+    fun label(provider:String)=when(provider) {
+        "tencent" -> "腾讯公开行情"
+        "sohu" -> SohuHistory.label
+        else -> "腾讯即时报价 / 东方财富前复权日线"
+    }
 }

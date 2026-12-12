@@ -36,8 +36,12 @@ class ForecastModeTest {
         ui.onNode(hasSetTextAction() and hasText("个股每日涨跌幅（%）")).performScrollTo().performTextClearance()
         ui.onNodeWithText("连续涨停").performScrollTo().performClick()
         ui.onNodeWithText("情景收盘 11.00").assertExists()
+        ui.onNodeWithTag("close-delta-0").assertTextEquals("+10.00%")
+        ui.onNodeWithTag("close-delta-1").assertTextEquals("+21.00%")
+        ui.onNode(hasText("+100.00%") and hasAnyAncestor(hasTestTag("projection-0"))).assertExists()
         ui.onNodeWithText("连续跌停").performScrollTo().performClick()
         ui.onNodeWithText("情景收盘 9.00").assertExists()
+        ui.onNodeWithTag("close-delta-1").assertTextEquals("-19.00%")
     }
 
     @Test fun lastKnownDayShortensBothScenariosThenStops() {

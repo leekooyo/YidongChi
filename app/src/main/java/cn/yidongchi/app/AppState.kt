@@ -108,10 +108,34 @@ class AppState @JvmOverloads constructor(
             refreshSymbols(visible.toList()+watches.map { it.symbol },visible,::load)
         } finally { busy=false }
     }
-    fun refreshNow() {viewModelScope.launch {refresh()}}
+    fun refreshNow() {
+        if(busy)return
+        viewModelScope.launch {
+            refresh()
+            val symbols=workspaces.all.map{it.symbol}.toSet()+watches.map{it.symbol}
+            val failed=symbols.count {it in errors}
+            val dates=symbols.filterNot {it in errors}.mapNotNull {snapshots[it]?.quote?.time?.toLocalDate()}.distinct()
+            val current=marketNow().toLocalDate()
+            val last=QuoteQuality.lastSession(current)
+            message=when {
+                failed>0 -> "$failed 只行情读取失败，请重试"
+                dates.isEmpty() -> "暂无可用行情"
+                dates.size>1 -> "行情日期不一致，请核对个股时间"
+                last!=null && dates.single()<last -> "行情源仅更新至 ${dates.single()}"
+                last!=current && last!=null -> "休市 · 最新行情 ${dates.single()}"
+                else -> "行情已刷新 · ${dates.single()}"
+            }
+        }
+    }
     private suspend fun load(symbol:String) {
         if(!loading.add(symbol))return
-        try {val s=repository.load(symbol);snapshots[symbol]=s;errors.remove(symbol);evaluate(s)
+        try {
+            val date=marketNow().toLocalDate()
+            val local=if(!TradingCalendar.isTradingDay(date))snapshots[symbol]?:withContext(Dispatchers.IO){store.cached(symbol)} else null
+            val s=repository.load(symbol,local)
+            snapshots[symbol]=s
+            errors.remove(symbol)
+            evaluate(s)
             try {
                 withContext(Dispatchers.IO){store.snapshot(s)}
             } catch(e:CancellationException) {
