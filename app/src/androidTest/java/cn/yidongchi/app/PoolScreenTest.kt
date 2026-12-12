@@ -277,4 +277,23 @@ class PoolScreenTest {
                 .compress(Bitmap.CompressFormat.PNG,100,it)
         }
     }
+
+    @Test fun poolFiltersStayIndependentAcrossNavigation() {
+        ui.waitForIdle()
+        if(ui.onAllNodesWithText("开始使用").fetchSemanticsNodes().isNotEmpty())
+            ui.onNodeWithText("开始使用").performClick()
+        ui.onNodeWithText("明日池").performClick()
+        poolAction("下行")
+        poolAction("只看自选")
+        ui.onNodeWithText("今日池").performClick()
+        ui.onNodeWithTag("pool-list").performScrollToNode(hasText("上行"))
+        ui.onNodeWithText("上行").assertIsSelected()
+        ui.onNodeWithText("只看自选").assertIsNotSelected()
+        ui.onNodeWithText("明日池").performClick()
+        ui.onNodeWithText("规则").performClick()
+        ui.onNodeWithText("自选").performClick()
+        ui.onNodeWithTag("pool-list").performScrollToNode(hasText("下行"))
+        ui.onNodeWithText("下行").assertIsSelected()
+        ui.onNodeWithText("只看自选").assertIsSelected()
+    }
 }

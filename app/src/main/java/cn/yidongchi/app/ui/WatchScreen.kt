@@ -19,7 +19,14 @@ import cn.yidongchi.core.*
 
 @Composable fun WatchScreen(state:AppState,onOpen:(String)->Unit) {
     var editing by remember {mutableStateOf<WatchItem?>(null)}
-    val groups=listOf("全部")+state.watches.map {it.group}.distinct()
+    val groups=remember(state.watches) { (listOf("全部")+state.watches.map { it.group }).distinct() }
+    var menu by remember { mutableStateOf(false) }
+    LaunchedEffect(groups) {
+        if(state.group !in groups) {
+            state.group="全部"
+            state.store.put("group","全部")
+        }
+    }
     val now by produceState(state.marketNow(),state.active) {
         while(state.active){value=state.marketNow();kotlinx.coroutines.delay(15_000)}
     }
@@ -27,10 +34,48 @@ import cn.yidongchi.core.*
             QuoteQuality.needsReview(QuoteQuality.state(s,now,w.symbol in state.errors),state.analysis(s).status)
         }?:true;else->true}}
     LazyColumn(Modifier.fillMaxSize().padding(horizontal=20.dp).testTag("watchlist"),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(bottom=24.dp)) {
-        item {Section("我的自选 · ${state.watches.size}") {SearchBox(state,onOpen)}}
-        item {Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){groups.forEach {g->FilterChip(state.group==g,{state.group=g;state.store.put("group",g)},label={Text(g)})}}}
-        item {Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("全部","临界附近","近期异动","数据待核实").forEach {f->FilterChip(state.filter==f,{state.filter=f},label={Text(f)})};TextButton(onClick={state.sort=when(state.sort){"置顶"->"名称";"名称"->"临界距离";else->"置顶"};state.store.put("sort",state.sort)}){Text("排序：${state.sort}")}}}
-        if(list.isEmpty())item {Panel {Icon(Icons.Outlined.StarOutline,null);Text(if(state.watches.isEmpty())"先关注一只股票" else "当前筛选下没有股票",fontSize=20.sp,fontWeight=FontWeight.Bold)}}
+        item { SearchBox(state,onOpen) }
+        if(state.watches.isNotEmpty())item {
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                    listOf("全部","临界附近","近期异动","数据待核实").forEach { f ->
+                        FilterChip(state.filter==f,{state.filter=f},label={Text(f)})
+                    }
+                }
+                Box {
+                    IconButton(onClick={menu=true}) { Icon(Icons.Outlined.Tune,"分组与排序") }
+                    DropdownMenu(menu,{menu=false}) {
+                        Text("排序",Modifier.padding(horizontal=16.dp),color=MaterialTheme.colorScheme.primary)
+                        listOf("置顶","名称","临界距离").forEach { order ->
+                            DropdownMenuItem(text={Text(order)},onClick={
+                                state.sort=order
+                                state.store.put("sort",order)
+                                menu=false
+                            },trailingIcon={if(state.sort==order)Icon(Icons.Outlined.Check,null)})
+                        }
+                        HorizontalDivider()
+                        Text("分组",Modifier.padding(horizontal=16.dp,vertical=8.dp),color=MaterialTheme.colorScheme.primary)
+                        groups.forEach { group ->
+                            DropdownMenuItem(text={Text(group)},onClick={
+                                state.group=group
+                                state.store.put("group",group)
+                                menu=false
+                            },trailingIcon={if(state.group==group)Icon(Icons.Outlined.Check,null)})
+                        }
+                    }
+                }
+            }
+            if(state.group!="全部" || state.sort!="置顶")Note("${state.group} · 按${state.sort}排序 · ${list.size} 只")
+        }
+        if(list.isEmpty())item {
+            Column(Modifier.fillMaxWidth().padding(vertical=48.dp),horizontalAlignment=Alignment.CenterHorizontally,
+                verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                Icon(Icons.Outlined.StarOutline,null,Modifier.size(36.dp),tint=MaterialTheme.colorScheme.primary)
+                Text(if(state.watches.isEmpty())"先关注一只股票" else "当前筛选下没有股票",fontSize=19.sp,fontWeight=FontWeight.SemiBold)
+                if(state.watches.isEmpty())Note("搜索名称或代码，也可以从候选池点星号添加")
+                else TextButton(onClick={state.filter="全部";state.group="全部";state.store.put("group","全部")}) { Text("清除筛选") }
+            }
+        }
         items(list,key={it.symbol}) {w->
             val s=state.snapshots[w.symbol]
             Panel(Modifier.clickable {onOpen(w.symbol)}) {
@@ -49,10 +94,12 @@ import cn.yidongchi.core.*
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
                         val fmt=java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm:ss")
                         Column(Modifier.weight(1f)){
-                            Note("个股 ${s.quote.time.format(fmt)} · 指数 ${s.indexQuote.time.format(fmt)}")
+                            Note(if(s.quote.time==s.indexQuote.time)"个股与指数 ${s.quote.time.format(fmt)}"
+                                else "个股 ${s.quote.time.format(fmt)} · 指数 ${s.indexQuote.time.format(fmt)}")
                             Note(QuoteQuality.state(s,now,w.symbol in state.errors).label+if(w.muted)" · 静音"else "")
                         }
-                        Pill(if(state.recent(s).isEmpty())"估算"else "近期记录 ${state.recent(s).size}",Amber)
+                        val recent=state.recent(s).size
+                        if(recent>0)Pill("近期记录 $recent",Amber)
                     }
                 }else Note(state.errors[w.symbol]?:"等待刷新行情",Amber)
             }

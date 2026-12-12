@@ -4,6 +4,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -25,10 +26,10 @@ import kotlinx.coroutines.withContext
     var expanded by remember {mutableStateOf<PriceLevel?>(null)}
     var resetEditor by remember {mutableStateOf(false)}
     var indexEditor by remember {mutableStateOf(false)}
-    var ordinary by remember {mutableStateOf(false)}
-    var allWindows by remember {mutableStateOf(false)}
-    var history by remember {mutableStateOf(false)}
-    var replayDate by remember(state.selected){mutableStateOf("")}
+    var ordinary by rememberSaveable {mutableStateOf(false)}
+    var allWindows by rememberSaveable {mutableStateOf(false)}
+    var history by rememberSaveable {mutableStateOf(false)}
+    var replayDate by rememberSaveable(state.selected){mutableStateOf("")}
     val symbol=state.selected
     val date=replayDate
     var replay by remember(symbol,date){mutableStateOf<MarketSnapshot?>(null)}
@@ -81,7 +82,7 @@ import kotlinx.coroutines.withContext
                                     Text(l.price.money(),fontSize=if(state.large)34.sp else 28.sp,fontWeight=FontWeight.Bold,color=if(l.direction==Direction.UP)Up else Down)
                                     val trigger=l.price.ratio(a.previousClose).subtract(BigDecimal.ONE)
                                     Text("距触发（较现价）${if(l.satisfied)"0.00%" else ThresholdCopy.remaining(l.price,a.current)}",fontSize=14.sp)
-                                    Text("触发涨跌幅（较昨收）${trigger.pct()}",fontSize=13.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("较昨收 ${trigger.pct()}",fontSize=13.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
                                 }}
                             }
                         }

@@ -14,6 +14,9 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
@@ -54,13 +57,14 @@ fun copyText(context:Context,text:String){(context.getSystemService(Context.CLIP
 @Composable fun YidongApp(state:AppState) {
     val dark=when(state.theme){"dark"->true;"light"->false;else->isSystemInDarkTheme()}
     val colors=if(dark)darkColorScheme(primary=Color(0xFFB8D989),primaryContainer=Color(0xFF294E48),secondary=Color(0xFF87BCB3),secondaryContainer=Color(0xFF29413D),background=Color(0xFF0D171E),surface=Color(0xFF1D2D38),outline=Color(0xFF819BAA),outlineVariant=Color(0xFF526D7D))
-        else lightColorScheme(primary=Color(0xFF226E65),primaryContainer=Color(0xFFD9EEE6),secondary=Color(0xFF557B71),secondaryContainer=Color(0xFFD5EAE3),background=Color(0xFFE5ECEF),surface=Color.White,outline=Color(0xFF738995),outlineVariant=Color(0xFFABBDC7))
+        else lightColorScheme(primary=Color(0xFF226E65),primaryContainer=Color(0xFFD9EEE6),secondary=Color(0xFF557B71),secondaryContainer=Color(0xFFD5EAE3),background=Color(0xFFF3F6F7),surface=Color.White,outline=Color(0xFF738995),outlineVariant=Color(0xFFABBDC7))
     MaterialTheme(colorScheme=colors) {
         AcrylicTheme(state.acrylic) {
         val acrylic=LocalAcrylic.current
         val backdrop=if(acrylic==null)Modifier else Modifier.acrylicBackdrop(acrylic)
         Box(Modifier.fillMaxSize().then(backdrop)) {
-        var page by remember {mutableIntStateOf(0)}
+        val pages=rememberSaveableStateHolder()
+        var page by rememberSaveable {mutableIntStateOf(0)}
         var settings by remember {mutableStateOf(false)}
         var intro by remember {mutableStateOf(state.store.value("intro")!="done")}
         val snackbar=remember {SnackbarHostState()}
@@ -80,13 +84,12 @@ fun copyText(context:Context,text:String){(context.getSystemService(Context.CLIP
             topBar={
                     val background=if(LocalAcrylic.current!=null)
                         Modifier.background(MaterialTheme.colorScheme.surface) else Modifier
-                    Column(background.statusBarsPadding().padding(horizontal=20.dp,vertical=12.dp)) {
+                    Column(background.statusBarsPadding().padding(horizontal=20.dp,vertical=2.dp)) {
                         Row(verticalAlignment=Alignment.CenterVertically) {
-                            Text("异动尺",Modifier.weight(1f),fontSize=25.sp,fontWeight=FontWeight.Bold)
+                            Text("异动尺",Modifier.weight(1f),fontSize=22.sp,fontWeight=FontWeight.Bold)
                             IconButton(onClick={state.refreshNow()}){Icon(Icons.Outlined.Refresh,"刷新行情")}
                             IconButton(onClick={settings=true}){Icon(Icons.Outlined.Settings,"设置")}
                         }
-                        if(state.busy)LinearProgressIndicator(Modifier.fillMaxWidth().padding(top=8.dp))
                     }
             },
             snackbarHost={SnackbarHost(snackbar)},
@@ -102,13 +105,13 @@ fun copyText(context:Context,text:String){(context.getSystemService(Context.CLIP
                     }
             }
         ) {padding->
-            PullToRefreshBox(isRefreshing=state.busy,onRefresh={state.refreshNow()},modifier=Modifier.fillMaxSize().padding(padding)) {when(page){
+            PullToRefreshBox(isRefreshing=state.busy,onRefresh={state.refreshNow()},modifier=Modifier.fillMaxSize().padding(padding)) { pages.SaveableStateProvider(page) { when(page){
                 0->WatchHome(state,onOpen={state.select(it);page=1},onPoolOpen={symbol,today->state.openPoolStock(symbol,today);page=1})
                 1->CalculationScreen(state)
                 2->ForecastScreen(state)
                 3->EventsScreen(state)
                 4->RulesScreen()
-            }}
+            }}}
         }
         if(settings)SettingsDialog(state){settings=false}
         if(intro)AlertDialog(onDismissRequest={intro=false;state.store.put("intro","done")},title={Text("欢迎使用异动尺")},text={Text("搜索股票，点星号加入自选。点击临界价可查看计算依据。")},confirmButton={TextButton(onClick={intro=false;state.store.put("intro","done")}){Text("开始使用")}},dismissButton={TextButton(onClick={intro=false;state.store.put("intro","done")}){Text("跳过")}})
@@ -126,9 +129,10 @@ fun copyText(context:Context,text:String){(context.getSystemService(Context.CLIP
 @Composable fun Note(text:String,color:Color=MaterialTheme.colorScheme.onSurfaceVariant) {Text(text,fontSize=14.sp,color=color,lineHeight=21.sp)}
 @Composable fun Pill(text:String,color:Color=MaterialTheme.colorScheme.primary) {Surface(shape=RoundedCornerShape(8.dp),color=color.copy(alpha=.12f)){Text(text,Modifier.padding(horizontal=8.dp,vertical=4.dp),fontSize=13.sp,color=color)}}
 @Composable fun SearchBox(state:AppState,onOpen:(String)->Unit,workspace:StockWorkspace=state.workspaces.calculation) {
-    Column {OutlinedTextField(workspace.searchText,{state.search(it,workspace)},Modifier.fillMaxWidth().testTag("stock-search-${workspace.key}"),label={Text(when(workspace.key){"forecast"->"推演股票代码 / 名称";"warnings"->"预警股票代码 / 名称";else->"股票代码 / 名称 / 粘贴内容"})},leadingIcon={Icon(Icons.Outlined.Search,null)},singleLine=true,shape=RoundedCornerShape(16.dp))
+    var focused by remember { mutableStateOf(false) }
+    Column {OutlinedTextField(workspace.searchText,{state.search(it,workspace)},Modifier.fillMaxWidth().onFocusChanged { focused=it.isFocused }.testTag("stock-search-${workspace.key}"),label={Text(when(workspace.key){"forecast"->"推演股票代码 / 名称";"warnings"->"预警股票代码 / 名称";else->"股票代码 / 名称 / 粘贴内容"})},leadingIcon={Icon(Icons.Outlined.Search,null)},singleLine=true,shape=RoundedCornerShape(16.dp))
         workspace.suggestions.forEach {s->Row(Modifier.fillMaxWidth().clickable {state.search("",workspace);onOpen(s.symbol)}.padding(12.dp),verticalAlignment=Alignment.CenterVertically){Text(s.name,Modifier.weight(1f));Text(s.code);IconButton(onClick={state.add(s)}){Icon(Icons.Outlined.Add,"加入自选")}}}
-        if(workspace.searchText.isBlank()&&workspace.history.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){workspace.history.forEach {s->SuggestionChip(onClick={onOpen(s)},label={Text(s.drop(2))})}}
+        if(focused&&workspace.searchText.isBlank()&&workspace.history.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){workspace.history.forEach {s->SuggestionChip(onClick={onOpen(s)},label={Text(s.drop(2))})}}
     }
 }
 @Composable fun SnapshotHeader(state:AppState,s:MarketSnapshot) {

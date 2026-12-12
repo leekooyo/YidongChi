@@ -9,6 +9,8 @@ import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -21,16 +23,30 @@ import java.time.format.DateTimeFormatter
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable fun WatchHome(state:AppState,onOpen:(String)->Unit,onPoolOpen:(String,Boolean)->Unit) {
-    var tab by remember{mutableIntStateOf(0)}
+    val tabs=rememberSaveableStateHolder()
+    var tab by rememberSaveable { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize()) {
-        FlowRow(Modifier.padding(horizontal=16.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            FilterChip(tab==0,{tab=0},label={Text("我的自选")})
-            FilterChip(tab==1,{tab=1},label={Text("今日池")})
-            FilterChip(tab==2,{tab=2},label={Text("明日池")})
+        Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=8.dp)
+            .background(MaterialTheme.colorScheme.surface,androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
+            .padding(4.dp)) {
+            listOf("我的自选","今日池","明日池").forEachIndexed { i,title ->
+                val selected=tab==i
+                Surface(onClick={tab=i},modifier=Modifier.weight(1f),
+                    shape=androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                    color=if(selected)MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent,
+                    contentColor=if(selected)MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant) {
+                    Row(Modifier.heightIn(min=44.dp),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically) {
+                        Text(title,fontWeight=if(selected)FontWeight.Bold else FontWeight.Medium,fontSize=15.sp)
+                        if(i==0 && state.watches.isNotEmpty())Text(" ${state.watches.size}",fontSize=12.sp)
+                    }
+                }
+            }
         }
         Box(Modifier.weight(1f)) {
-            if(tab==0)WatchScreen(state,onOpen)
-            else key(tab){PoolScreen(state,today=tab==1){onPoolOpen(it,tab==1)}}
+            tabs.SaveableStateProvider(tab) {
+                if(tab==0)WatchScreen(state,onOpen)
+                else PoolScreen(state,today=tab==1){onPoolOpen(it,tab==1)}
+            }
         }
     }
 }
@@ -43,13 +59,13 @@ import java.time.format.DateTimeFormatter
     val progress=if(today)state.todayPoolProgress else state.poolProgress
     val error=if(today)state.todayPoolError else state.poolError
     val running=state.poolRunning&&state.poolUpdatingToday==today
-    var direction by remember{mutableStateOf(Direction.UP)}
-    var rule by remember{mutableStateOf<String?>(null)}
-    var onlyWatches by remember{mutableStateOf(false)}
-    var ascending by remember{mutableStateOf(true)}
+    var direction by rememberSaveable{mutableStateOf(Direction.UP)}
+    var rule by rememberSaveable{mutableStateOf<String?>(null)}
+    var onlyWatches by rememberSaveable{mutableStateOf(false)}
+    var ascending by rememberSaveable{mutableStateOf(true)}
     var more by remember{mutableStateOf(false)}
     var details by remember{mutableStateOf(false)}
-    var expanded by remember{mutableStateOf<String?>(null)}
+    var expanded by rememberSaveable{mutableStateOf<String?>(null)}
     val now by produceState(state.marketNow(),state.active) {
         while(state.active){value=state.marketNow();kotlinx.coroutines.delay(15_000)}
     }
@@ -62,68 +78,83 @@ import java.time.format.DateTimeFormatter
     }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal=if(acrylic)14.dp else 20.dp).testTag("pool-list"),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(bottom=24.dp)) {
         item {AcrylicPanel(prominent=today) {
-            Row(verticalAlignment=Alignment.CenterVertically) {
-                Text(if(today)"今日可能异动" else "明日可能异动",Modifier.weight(1f),fontSize=21.sp,fontWeight=FontWeight.Bold)
-                Pill("条件估算",warning)
-            }
-            if(today) {
-                val counts=remember(batch) {batch?.let {TomorrowPool.currentCounts(it.rows)}}
-                Text("范围：上一交易日收盘筛出的候选股，非全市场；按股票去重，不随下方筛选改变",color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=13.sp)
-                FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(20.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                    PoolNumber("前收盘候选",batch?.universe?.size?.toString()?:"—",22)
-                    PoolNumber(if(live||batch==null)"当前已达" else "快照已达",counts?.reached?.toString()?:"—",26)
-                    PoolNumber("可达未达",counts?.reachableOnly?.toString()?:"—",26)
+            PoolSummary(
+                overview={
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    Text(if(today)"今日可能异动" else "明日可能异动",Modifier.weight(1f),fontSize=18.sp,fontWeight=FontWeight.Bold)
+                    Pill("条件估算",warning)
                 }
-                Text("已达指按此价收盘满足估算条件，不代表交易所已认定。",fontSize=13.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
-            } else {
-                FlowRow(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                    Text("全部沪深 A 股")
-                    if(batch!=null)Text(runCatching {TradingCalendar.nextDays(batch.basis.time.toLocalDate(),1).single().toString().drop(5)+" · 指数不变"}.getOrElse {it.message?:"交易日历未收录"})
-                }
-            }
-            if(batch!=null) {
-                val time=batch.basis.time.format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
-                Text(if(today)"指数批次 $time · ${if(live)"盘中快照" else "非实时快照"}" else "收盘 $time",
-                    color=MaterialTheme.colorScheme.onSurfaceVariant)
-                if(today&&(running||error.isNotBlank()))Text("正在显示上次结果",color=warning)
-                else if(!today&&!batch.complete||today&&(batch.failures.isNotEmpty()||batch.processed<batch.universe.size))Text("结果未完整",color=warning)
-            }
-            val working=progress.batch
-            if(progress.stage.isNotBlank()&&(!today||running||progress.stage=="已停止"||batch?.universe?.isEmpty()==true))Text("${progress.stage}${if(running&&working!=null)" ${working.processed}/${working.universe.size}"else ""}",color=MaterialTheme.colorScheme.onSurfaceVariant)
-            if(running) {
-                if(working==null)LinearProgressIndicator(modifier=Modifier.fillMaxWidth())
-                else LinearProgressIndicator(progress={working.processed.toFloat()/working.universe.size.coerceAtLeast(1)},modifier=Modifier.fillMaxWidth())
-            }
-            if(error.isNotBlank())Text(error,color=if(acrylic)MaterialTheme.colorScheme.error else Amber)
-            FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick={if(running)state.pausePool()else state.startPool(today=today)},
-                    enabled=!state.poolLoading&&(!state.poolRunning||running)
-                ){Text(when {
-                    running -> if(today)"停止更新" else "暂停更新"
-                    state.poolLoading -> "读取历史行情"
-                    today -> "更新盘中数据"
-                    else -> "更新收盘数据"
-                })}
-                if(batch!=null)TextButton(onClick={details=true}) {Text(if(today)"更新详情" else "候选 ${batch.rows.size} · 详情")}
-                if(!today)Box {
-                    TextButton(onClick={more=true},enabled=!state.poolRunning&&!state.poolLoading){Text("更多")}
-                    DropdownMenu(expanded=more,onDismissRequest={more=false}) {
-                        DropdownMenuItem(text={Text("强制同步本日")},onClick={more=false;state.startPool(newBatch=true)})
-                        DropdownMenuItem(text={Text("重建历史库")},onClick={more=false;state.startPool(newBatch=true,rebuild=true)})
+                if(today) {
+                    val counts=remember(batch) {batch?.let {TomorrowPool.currentCounts(it.rows)}}
+
+                    FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(20.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                        PoolNumber("前收盘候选",batch?.universe?.size?.toString()?:"—",22)
+                        PoolNumber(if(live||batch==null)"当前已达" else "快照已达",counts?.reached?.toString()?:"—",26)
+                        PoolNumber("可达未达",counts?.reachableOnly?.toString()?:"—",26)
+                    }
+                    Text("前收盘候选按股去重，不随筛选变化。收盘估算，非交易所认定。",fontSize=13.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    FlowRow(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                        Text("全部沪深 A 股")
+                        if(batch!=null)Text(runCatching {TradingCalendar.nextDays(batch.basis.time.toLocalDate(),1).single().toString().drop(5)+" · 指数不变"}.getOrElse {it.message?:"交易日历未收录"})
                     }
                 }
-            }
-
+                },
+                controls={
+                if(batch!=null) {
+                    val time=batch.basis.time.format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
+                    Text(if(today)"指数批次 $time · ${if(live)"盘中快照" else "非实时快照"}" else "收盘 $time",
+                        color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    if(today&&(running||error.isNotBlank()))Text("正在显示上次结果",color=warning)
+                    else if(!today&&!batch.complete||today&&(batch.failures.isNotEmpty()||batch.processed<batch.universe.size))Text("结果未完整",color=warning)
+                }
+                val working=progress.batch
+                if(progress.stage.isNotBlank()&&(!today||running||progress.stage=="已停止"||batch?.universe?.isEmpty()==true))Text("${progress.stage}${if(running&&working!=null)" ${working.processed}/${working.universe.size}"else ""}",color=MaterialTheme.colorScheme.onSurfaceVariant)
+                if(running) {
+                    if(working==null)LinearProgressIndicator(modifier=Modifier.fillMaxWidth())
+                    else LinearProgressIndicator(progress={working.processed.toFloat()/working.universe.size.coerceAtLeast(1)},modifier=Modifier.fillMaxWidth())
+                }
+                if(error.isNotBlank())Text(error,color=if(acrylic)MaterialTheme.colorScheme.error else Amber)
+                FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick={if(running)state.pausePool()else state.startPool(today=today)},
+                        enabled=!state.poolLoading&&(!state.poolRunning||running)
+                    ){Text(when {
+                        running -> if(today)"停止更新" else "暂停更新"
+                        state.poolLoading -> "读取历史行情"
+                        today -> "更新盘中数据"
+                        else -> "更新收盘数据"
+                    })}
+                    if(batch!=null)TextButton(onClick={details=true}) {Text(if(today)"更新详情" else "候选 ${batch.rows.size} · 详情")}
+                    if(!today)Box {
+                        TextButton(onClick={more=true},enabled=!state.poolRunning&&!state.poolLoading){Text("更多")}
+                        DropdownMenu(expanded=more,onDismissRequest={more=false}) {
+                            DropdownMenuItem(text={Text("强制同步本日")},onClick={more=false;state.startPool(newBatch=true)})
+                            DropdownMenuItem(text={Text("重建历史库")},onClick={more=false;state.startPool(newBatch=true,rebuild=true)})
+                        }
+                    }
+                }
+                }
+            )
         }}
         item {Column {
-            FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            var typeMenu by remember { mutableStateOf(false) }
+            FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                 FilterChip(direction==Direction.UP,{direction=Direction.UP},label={Text("上行")})
                 FilterChip(direction==Direction.DOWN,{direction=Direction.DOWN},label={Text("下行")})
                 FilterChip(onlyWatches,{onlyWatches=!onlyWatches},label={Text("只看自选")})
+                Box {
+                    val types=listOf(null to "全部类型","severe10" to "10日","severe30" to "30日")
+                    TextButton(onClick={typeMenu=true}) { Text(types.first { it.first==rule }.second+" ▾") }
+                    DropdownMenu(typeMenu,{typeMenu=false}) {
+                        types.forEach { (key,label) ->
+                            DropdownMenuItem(text={Text(label)},onClick={rule=key;typeMenu=false})
+                        }
+                    }
+                }
             }
-            FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                listOf(null to "全部类型","severe10" to "10日","severe30" to "30日").forEach{(key,label)->FilterChip(rule==key,{rule=key},label={Text(label)})}
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
+                Text(if(batch==null)"等待更新" else "筛选结果  ${rows.size} 只",fontWeight=FontWeight.SemiBold)
                 TextButton(onClick={ascending=!ascending}){Text("所需幅度 ${if(ascending)"↑"else "↓"}")}
             }
         }}
@@ -178,5 +209,23 @@ private fun PoolNumber(label:String,value:String,size:Int,color:androidx.compose
         Text(label,fontSize=13.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
         Text(value,fontSize=size.sp,fontWeight=FontWeight.Bold,color=color,
             style=MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings="tnum"))
+    }
+}
+
+
+@Composable
+private fun PoolSummary(overview:@Composable ColumnScope.()->Unit,controls:@Composable ColumnScope.()->Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if(maxWidth>=640.dp) {
+            Row(horizontalArrangement=Arrangement.spacedBy(24.dp),verticalAlignment=Alignment.CenterVertically) {
+                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp),content=overview)
+                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp),content=controls)
+            }
+        } else {
+            Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                overview()
+                controls()
+            }
+        }
     }
 }

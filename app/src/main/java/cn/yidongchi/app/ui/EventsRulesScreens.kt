@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -36,7 +37,8 @@ import java.time.LocalDate
             }
         }
         item {Panel {
-            Text("应用内提醒",fontWeight=FontWeight.Bold);Note("前台提醒 · 距触发价不超过现价的 ${state.threshold}%；过期、不同步或非交易时段不新增价格提醒")
+            Text("应用内提醒",fontWeight=FontWeight.Bold)
+            Note("前台提醒 · 距触发价 ≤ ${state.threshold}% · 仅在交易时段行情有效且同步时触发")
             if(visibleAlerts.isEmpty())Text("暂无提醒")
             visibleAlerts.reversed().forEach{a->TextButton(onClick={state.readAlert(a)}){Text("${if(a.read)"已读"else "●"} ${a.text}",color=if(a.read)MaterialTheme.colorScheme.onSurfaceVariant else Amber)}}
         }}
@@ -112,7 +114,7 @@ import java.time.LocalDate
 @Composable fun RulesScreen() {
     val context=LocalContext.current
     val rows=remember {val a=JSONArray(context.assets.open("rules.json").bufferedReader().use{it.readText()});(0 until a.length()).map {a.getJSONObject(it)}}
-    var query by remember {mutableStateOf("")};var exchange by remember {mutableStateOf("全部")};var selectedRule by remember{mutableStateOf<org.json.JSONObject?>(null)}
+    var query by rememberSaveable {mutableStateOf("")};var exchange by rememberSaveable {mutableStateOf("全部")};var selectedRule by remember{mutableStateOf<org.json.JSONObject?>(null)}
     LazyColumn(Modifier.fillMaxSize().padding(horizontal=20.dp),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(bottom=24.dp)) {
         item {Section("交易规则 · ${rows.size}") {OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),label={Text("搜索板块、条款或关键字")});Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("全部","上交所","深交所").forEach {e->FilterChip(exchange==e,{exchange=e},label={Text(e)})}}}}
         val filtered=rows.filter {(exchange=="全部"||it.optString("exchange")==exchange)&&(query.isBlank()||it.toString().contains(query,ignoreCase=true))}

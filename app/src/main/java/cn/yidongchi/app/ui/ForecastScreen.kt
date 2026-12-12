@@ -4,6 +4,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.text.font.FontWeight
@@ -24,14 +25,14 @@ import cn.yidongchi.core.*
     var mode by workspace.text("mode","固定涨跌")
     var reset by workspace.flag("reset")
     var compare by workspace.flag("compare")
-    var advanced by remember {mutableStateOf(false)}
+    var advanced by rememberSaveable {mutableStateOf(false)}
     var help by remember {mutableStateOf(false)}
     val scenario=remember(mode,stockChange,indexChange,pathText,indexPath,reset) {
         runCatching {ForecastInputs.scenario(mode,stockChange,indexChange,pathText,indexPath,reset)}
     }
     val flatIndex=scenario.getOrNull()?.let {ForecastInputs.indexSummary(it)=="指数不变"}==true
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-        Section("未来 10 个交易日"){}
+        Text("十日推演",fontSize=20.sp,fontWeight=FontWeight.SemiBold)
         SearchBox(state,{state.select(it,workspace)},workspace)
         if(s==null){Panel {Text(state.errors[symbol]?:"正在读取该股票行情");Button(onClick={state.refreshStock(symbol)}){Text("重试")}};return@Column}
         SnapshotHeader(state,s)
