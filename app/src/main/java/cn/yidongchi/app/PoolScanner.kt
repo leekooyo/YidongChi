@@ -3,20 +3,21 @@ package cn.yidongchi.app
 import cn.yidongchi.core.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.sync.withPermit
 import java.time.LocalDateTime
 
 data class UniversePage(val total:Int,val stocks:List<Stock>)
 data class PoolBasis(val time:LocalDateTime,val indices:Map<String,List<Bar>>,val provider:String="腾讯公开行情")
 data class PoolOutcome(val result:PoolStock?=null,val issue:String?=null,val excluded:Boolean=false,val provider:String?=null,
     val stockTime:LocalDateTime?=null,val indexTime:LocalDateTime?=null)
-data class PoolBatch(val basis:PoolBasis,val universe:List<Stock>,val outcomes:Map<String,PoolOutcome> = emptyMap()) {
+data class PoolBatch(val basis:PoolBasis,val universe:List<Stock>,val outcomes:Map<String,PoolOutcome> = emptyMap(),
+    val rebuilding:Boolean=false,
+    // null identifies a legacy batch with unknown calculation inputs.
+    val resetInputs:Map<String,ResetDates>?=null) {
     val processed get()=outcomes.size
-    val failures get()=outcomes.filterValues{it.issue!=null&&!it.excluded}
-    val exclusions get()=outcomes.filterValues{it.excluded}
-    val rows get()=outcomes.values.mapNotNull{it.result}.filter{it.hits.isNotEmpty()}
+    val failures by lazy { outcomes.filterValues{it.issue!=null&&!it.excluded} }
+    val exclusions by lazy { outcomes.filterValues{it.excluded} }
+    val rows by lazy { outcomes.values.mapNotNull{it.result}.filter{it.hits.isNotEmpty()} }
     val complete get()=universe.isNotEmpty()&&processed==universe.size&&failures.isEmpty()
     fun retryFailures()=copy(outcomes=outcomes.filterValues{it.issue==null||it.excluded})
 }
@@ -47,10 +48,13 @@ object PoolUniverse {
 class PoolScanner(private val source:PoolSource) {
     suspend fun scan(initial:PoolBatch,resets:(String)->ResetDates,onProgress:suspend (PoolBatch)->Unit):PoolBatch=coroutineScope {
         var current=initial
-        val gate=Semaphore(3);val lock=Mutex()
-        initial.universe.filter{it.symbol !in initial.outcomes}.map {stock->launch {
-            gate.withPermit {
+        val lock=Mutex()
+        val pending=initial.universe.filter { it.symbol !in initial.outcomes }
+        val cursor=java.util.concurrent.atomic.AtomicInteger()
+        List(minOf(3,pending.size)) { launch(MarketPriority.SCAN) {
+            while(true) {
                 ensureActive()
+                val stock=pending.getOrNull(cursor.getAndIncrement())?:break
                 val outcome=try {
                     val snapshot=source.load(stock,initial.basis)
                     require(snapshot.quote.time.toLocalDate()==initial.basis.time.toLocalDate()){"行情日期与扫描基准不一致"}

@@ -41,20 +41,43 @@ object PriceEngine {
         val history=eligibleBars.filter {it.date<=targetDate}.sortedBy {it.date}
         val output=mutableListOf<PriceLevel>()
         val all=mutableListOf<PriceLevel>()
+        // Extend each exact product once. Different rules reuse the same trailing windows.
+        val orderedIndex=index.filter { it.date<=targetDate }.sortedBy { it.date }
+        var cursor=orderedIndex.size
+        val indexProducts=mutableListOf<ExactRatio>()
+        val indexBases=mutableListOf<BigDecimal>()
+        val priorProducts=mutableListOf<ExactRatio>()
+        val todayGrowth=ExactRatio.from(currentBar.close)/ExactRatio.from(currentBar.previousClose)
+        var cumulativeIndex=ExactRatio.from(BigDecimal.ONE)
+        fun extendTo(length:Int) {
+            while(priorProducts.size<length) {
+                val bar=history[history.lastIndex-priorProducts.size]
+                // The threshold base excludes the target session. Deviation includes it.
+                priorProducts+=if(priorProducts.isEmpty())ExactRatio.from(BigDecimal.ONE)
+                    else priorProducts.last()*ExactRatio.from(bar.close)/ExactRatio.from(bar.previousClose)
+                // Include index trading days during suspensions. Only the final quote is projected.
+                while(cursor>0 && orderedIndex[cursor-1].date>=bar.date) {
+                    val point=orderedIndex[--cursor]
+                    val close=if(cursor==orderedIndex.lastIndex)indexPrice else point.close
+                    cumulativeIndex=cumulativeIndex*ExactRatio.from(close)/ExactRatio.from(point.previousClose)
+                }
+                indexProducts+=cumulativeIndex
+                indexBases+=orderedIndex[cursor].previousClose
+            }
+        }
         var partial=false
         for((ruleId,days) in listOf("normal" to 3,"severe10" to 10,"severe30" to 30)) {
             val reset=(if(ruleId=="normal")resets.normal else resets.severe)?.takeIf {it<=targetDate}
             val candidates=mutableListOf<PriceLevel>()
             for(length in 1..minOf(days,history.size)) {
-                val window=history.takeLast(length)
+                val window=history.subList(history.size-length,history.size)
                 if(window.any {!it.eligible} || (reset!=null&&window.first().date<reset)) continue
                 if(window.any {it.date !in indexByDate}) {partial=true;continue}
-                val ix=index.filter {it.date>=window.first().date&&it.date<=targetDate}.sortedBy {it.date}.toMutableList()
-                ix[ix.lastIndex]=ix.last().copy(close=indexPrice)
-                val beforeGrowth=ExactRatio.growth(window.dropLast(1))
+                extendTo(length)
+                val beforeGrowth=priorProducts[length-1]
                 val base=ExactRatio.from(currentBar.previousClose)/beforeGrowth
-                val indexGrowth=ExactRatio.growth(ix)
-                val exactDeviation=ExactRatio.growth(window)-indexGrowth
+                val indexGrowth=indexProducts[length-1]
+                val exactDeviation=beforeGrowth*todayGrowth-indexGrowth
                 val deviation=exactDeviation.decimal()
                 val up=when(ruleId) {"normal"->stock.board.normal;"severe10"->one;else->"2".bd()}
                 val down=when(ruleId) {"normal"->stock.board.normal.negate();"severe10"->"-.50".bd();else->"-.70".bd()}
@@ -64,7 +87,7 @@ object PriceEngine {
                     if(price<stock.tick && direction==Direction.DOWN) continue
                     val reachable=if(direction==Direction.UP)price<=upper else price>=lower
                     val satisfied=if(direction==Direction.UP)exactDeviation>=ExactRatio.from(target) else exactDeviation<=ExactRatio.from(target)
-                    candidates+=PriceLevel(ruleId,when(ruleId){"normal"->"3日异常";"severe10"->"10日严重异动";else->"30日严重异动"},direction,window.first().date,targetDate,length,price,raw.decimal(),deviation,target,reachable,satisfied,base.decimal(),ix.first().previousClose,indexPrice)
+                    candidates+=PriceLevel(ruleId,when(ruleId){"normal"->"3日异常";"severe10"->"10日严重异动";else->"30日严重异动"},direction,window.first().date,targetDate,length,price,raw.decimal(),deviation,target,reachable,satisfied,base.decimal(),indexBases[length-1],indexPrice)
                 }
             }
             all+=candidates

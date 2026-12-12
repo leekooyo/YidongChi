@@ -11,6 +11,7 @@ class AfterCloseUpdater(private val source:AfterCloseSource,private val store:Po
     private val now:()->java.time.LocalDateTime={java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Shanghai"))}) {
     suspend fun update(resets:(String)->ResetDates,force:Boolean=false,rebuild:Boolean=false,today:Boolean=false,onProgress:suspend (CloseProgress)->Unit):PoolBatch {
         var repairs=0
+        var lastRepairReport:Long?=null
         val initialRequests=source.requestCount
         suspend fun progress(stage:String,batch:PoolBatch?=null){onProgress(CloseProgress(stage,batch,source.requestCount-initialRequests,repairs));currentCoroutineContext().ensureActive()}
         progress(if(today)"读取盘中行情" else "探测收盘日期")
@@ -31,7 +32,21 @@ class AfterCloseUpdater(private val source:AfterCloseSource,private val store:Po
             complete.rows.filter{it.targetDate==date}.map{it.stock}.distinctBy{it.symbol}
         } else null
         val pending=if(today)null else store.pending()
-        if(!today&&!force&&!rebuild&&pending==null&&complete?.basis?.time?.toLocalDate()==date){progress("已是最新收盘数据",complete);return complete}
+        val resume=if(today||force||rebuild) null else pending?.takeIf { it.basis.time.toLocalDate()==date }
+        val cached=if(today||force||rebuild||pending!=null) null else complete?.takeIf { it.basis.time.toLocalDate()==date }
+        val previous=resume?:cached
+        val rebuilding=rebuild||resume?.rebuilding==true
+        fun inputs(stocks:List<Stock>)=buildMap {
+            for(stock in stocks) {
+                val value=resets(stock.symbol)
+                if(value.normal!=null||value.severe!=null)put(stock.symbol,value)
+            }
+        }
+        val currentInputs=previous?.let { inputs(it.universe) }
+        if(cached!=null && cached.resetInputs==currentInputs) {
+            progress("已是最新收盘数据",cached)
+            return cached
+        }
         require(complete==null||date>=complete.basis.time.toLocalDate()){"行情源日期早于本地结果，请稍后重试"}
         val indexCache=mutableMapOf<Pair<String,String>,HistorySeries>()
         suspend fun index(symbol:String,provider:String):HistorySeries {
@@ -39,7 +54,7 @@ class AfterCloseUpdater(private val source:AfterCloseSource,private val store:Po
             return indexCache.getOrPutSuspend(key) {
                 val q=quotes.getValue(symbol)
                 val old=store.history(symbol,provider)
-                val plan=if(rebuild)HistoryDecision.Repair else IncrementalHistory.plan(old,q,date,index=true,today=today)
+                val plan=if(rebuilding)HistoryDecision.Repair else IncrementalHistory.plan(old,q,date,index=true,today=today)
                 val write=if(plan is HistoryDecision.Write)plan.value else HistoryWrite(source.indexHistory(symbol,provider,date).let{it.copy(bars=MarketParser.withQuote(it.bars,q,true))},true)
                 if(!today)store.write(listOf(write))
                 IncrementalHistory.merge(old,write)
@@ -51,9 +66,13 @@ class AfterCloseUpdater(private val source:AfterCloseSource,private val store:Po
             provider="eastmoney";AfterCloseIndices.symbols.associateWith{index(it,provider).bars}
         }
         val basis=PoolBasis(quotes.values.maxOf{it.time},primary,AfterCloseIndices.label(provider))
-        var batch=if(intradayStocks!=null)PoolBatch(basis,intradayStocks)
-            else if(!force&&!rebuild&&pending?.basis?.time?.toLocalDate()==date)pending.retryFailures()
-            else {progress("同步证券清单");PoolBatch(basis,source.universe())}
+        val stocks=intradayStocks?:previous?.universe?:run { progress("同步证券清单");source.universe() }
+        val frozen=currentInputs?:inputs(stocks)
+        val retained=if(previous?.resetInputs!=null && previous.basis.indices==basis.indices &&
+            previous.basis.provider==basis.provider) {
+            previous.retryFailures().outcomes.filterKeys { previous.resetInputs[it]==frozen[it] }
+        } else emptyMap()
+        var batch=PoolBatch(basis,stocks,retained,rebuilding,frozen)
         if(!today)store.begin(batch,clearQuotes=force||rebuild)
         val saved=if(today) mutableMapOf<String,String>() else store.quotes(date).toMutableMap()
         for(chunk in batch.universe.filter{it.symbol !in batch.outcomes}.chunked(100)) {
@@ -87,9 +106,14 @@ class AfterCloseUpdater(private val source:AfterCloseSource,private val store:Po
                     val old=store.history(stock.symbol)
                     val checked=IncrementalHistory.plan(old,q,date,today=today)
                     if(checked is HistoryDecision.Excluded)throw PoolExcluded("停牌或当日无成交")
-                    val plan=if(rebuild)HistoryDecision.Repair else checked
+                    val plan=if(rebuilding)HistoryDecision.Repair else checked
                     val write=if(plan is HistoryDecision.Write)plan.value else {
-                        repairs++;progress("补齐历史",batch)
+                        repairs++
+                        val stamp=System.nanoTime()
+                        if(lastRepairReport?.let { stamp-it>=250_000_000L }!=false) {
+                            progress("补齐历史",batch)
+                            lastRepairReport=stamp
+                        }
                         HistoryWrite(source.repair(old?.stock?:stock,q,date,today),true)
                     }
                     val series=IncrementalHistory.merge(old,write)
@@ -100,7 +124,7 @@ class AfterCloseUpdater(private val source:AfterCloseSource,private val store:Po
                         if(!today)store.write(listOf(HistoryWrite(ix,true)))
                         indexCache[stock.board.indexSymbol to series.provider]=ix
                     }
-                    val result=TomorrowPool.calculate(series.stock,series.bars,ix.bars,resets(stock.symbol),today=today)
+                    val result=TomorrowPool.calculate(series.stock,series.bars,ix.bars,frozen[stock.symbol]?:ResetDates(),today=today)
                     writes+=write
                     if(result.excludedReason!=null)PoolOutcome(issue=result.excludedReason,excluded=true,provider=AfterCloseIndices.label(series.provider))
                     else PoolOutcome(result=result.takeIf{it.hits.isNotEmpty()},provider=AfterCloseIndices.label(series.provider),
@@ -119,7 +143,13 @@ class AfterCloseUpdater(private val source:AfterCloseSource,private val store:Po
             batch.complete -> "更新完成"
             else -> "部分行情未获取"
         },batch)
-        else if(batch.complete){store.finish(batch);progress("更新完成",batch)}
+        else if(batch.complete) {
+            currentCoroutineContext().ensureActive()
+            check(inputs(stocks)==frozen) { "重置日期已修改，请继续更新" }
+            batch=batch.copy(rebuilding=false)
+            store.finish(batch)
+            progress("更新完成",batch)
+        }
         else progress("部分失败，保留上次完整结果",batch)
         return batch
     }

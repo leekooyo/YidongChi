@@ -17,7 +17,7 @@ interface AfterCloseSource {
 class AfterCloseRepository(directory:File,request:((String,Boolean)->String)?=null):AfterCloseSource {
     private val legacy=PoolRepository(directory,request)
     override val requestCount get()=legacy.requestCount
-    private var tencentUnavailable=false
+    internal val historyHealth=HistoryHealth()
     override suspend fun indexQuotes():Map<String,Quote> = withContext(Dispatchers.IO) {
         val rows=splitQuotes(legacy.fetch("https://qt.gtimg.cn/q=${AfterCloseIndices.symbols.joinToString(",")}",true))
         AfterCloseIndices.symbols.associateWith{MarketParser.quote(it,rows.getValue(it))}
@@ -46,11 +46,21 @@ class AfterCloseRepository(directory:File,request:((String,Boolean)->String)?=nu
             require(last.date==date||previousSession){"日线尚未更新，稍后重试历史回补"}
             return bars
         }
-        var provider=if(tencentUnavailable)"eastmoney"else "tencent"
-        val bars=try{daily(provider)}catch(e:Exception){
+        var provider=if(historyHealth.available())"tencent"else "eastmoney"
+        val bars=try {
+            daily(provider).also { if(provider=="tencent")historyHealth.success() }
+        } catch(e:Exception){
             if(e is CancellationException||e is PoolExcluded)throw e
-            if(provider!="tencent")throw e
-            tencentUnavailable=true;provider="eastmoney";daily(provider)
+            currentCoroutineContext().ensureActive()
+            if(provider=="tencent") {
+                historyHealth.failure(e)
+                provider="eastmoney"
+                daily(provider)
+            } else {
+                // Do not strand a repair when the alternate also fails during cooldown.
+                provider="tencent"
+                daily(provider).also { historyHealth.success() }
+            }
         }
         val effective=if(bars.size>=35)quote.stock.copy(listedOn=stock.listedOn)else metadata()
         HistorySeries(effective,provider,MarketParser.withQuote(bars,quote.copy(stock=effective)))
@@ -60,5 +70,15 @@ class AfterCloseRepository(directory:File,request:((String,Boolean)->String)?=nu
     }
     companion object {
         fun splitQuotes(text:String):Map<String,String> = text.split(';').mapNotNull{row->Regex("v_((?:sh|sz)\\d{6})=").find(row)?.groupValues?.get(1)?.let{it to "$row;"}}.toMap()
+    }
+}
+
+// A stale listing or an incomplete series is specific to one symbol, not a service outage.
+internal class HistoryHealth(private val clock:()->Long=System::nanoTime) {
+    @Volatile private var failedAt:Long?=null
+    fun available()=failedAt?.let { clock()-it>=60_000_000_000L }?:true
+    fun success() { failedAt=null }
+    fun failure(error:Exception) {
+        if(error is java.io.IOException)failedAt=clock()
     }
 }

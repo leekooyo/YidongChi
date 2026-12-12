@@ -36,4 +36,13 @@ class ProjectionTest {
     @Test fun knownHolidayIsExcluded() {
         assertEquals(LocalDate.parse("2026-10-08"),TradingCalendar.nextDays(LocalDate.parse("2026-09-30"),1).single())
     }
+
+    @org.junit.Test fun forecastOnlyUsesKnownDatesAtYearBoundary() {
+        val last=java.time.LocalDate.parse("2026-12-31")
+        org.junit.Assert.assertEquals(10,TradingCalendar.forecastDays(last.minusDays(14)).size)
+        org.junit.Assert.assertEquals(9,TradingCalendar.forecastDays(last.minusDays(13)).size)
+        org.junit.Assert.assertEquals(listOf(last),TradingCalendar.forecastDays(last.minusDays(1)))
+        org.junit.Assert.assertThrows(CalendarUnavailable::class.java) { TradingCalendar.forecastDays(last) }
+        org.junit.Assert.assertThrows(CalendarUnavailable::class.java) { TradingCalendar.nextDays(last.minusDays(1),2) }
+    }
 }

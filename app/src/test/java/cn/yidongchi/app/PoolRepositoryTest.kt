@@ -100,4 +100,19 @@ class PoolRepositoryTest {
         assertEquals(5,alternateCalls)
         assertEquals("4.64",TomorrowPool.calculate(result.quote.stock,result.bars,result.indexBars).hits.first{it.level.ruleId=="severe10"&&it.level.direction==Direction.UP}.level.price.toPlainString())
     }
+
+    @Test fun sharedLimitAndCancellationReleasePermits()=runBlocking {
+        withTimeout(5000) {
+            val started=kotlinx.coroutines.channels.Channel<Unit>(4)
+            val owners=List(4) { launch { MarketRequests.run { started.send(Unit);awaitCancellation() } } }
+            repeat(4) { started.receive() }
+            val waiting=async(start=CoroutineStart.UNDISPATCHED) { MarketRequests.run { 42 } }
+            assertFalse(waiting.isCompleted)
+            val cancelled=launch(start=CoroutineStart.UNDISPATCHED) { MarketRequests.run { fail("取消后不可发请求") } }
+            cancelled.cancelAndJoin()
+            owners.first().cancelAndJoin()
+            assertEquals(42,waiting.await())
+            owners.drop(1).forEach { it.cancelAndJoin() }
+        }
+    }
 }

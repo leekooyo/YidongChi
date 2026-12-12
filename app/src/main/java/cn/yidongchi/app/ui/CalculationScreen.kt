@@ -13,6 +13,8 @@ import cn.yidongchi.app.*
 import cn.yidongchi.core.*
 import java.math.BigDecimal
 import java.time.LocalDate
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable fun CalculationScreen(state:AppState) {
@@ -27,10 +29,23 @@ import java.time.LocalDate
     var allWindows by remember {mutableStateOf(false)}
     var history by remember {mutableStateOf(false)}
     var replayDate by remember(state.selected){mutableStateOf("")}
-    val snapshot=if(replayDate.isBlank())s else state.historySnapshot(replayDate)
+    val symbol=state.selected
+    val date=replayDate
+    var replay by remember(symbol,date){mutableStateOf<MarketSnapshot?>(null)}
+    LaunchedEffect(symbol,date) {
+        if(date.isNotBlank()) {
+            val saved=withContext(Dispatchers.IO){state.store.cached(symbol,date)}
+            if(saved==null) {
+                replayDate=""
+                state.message="该日期快照缺失或损坏，已返回最新行情"
+            } else replay=saved
+        }
+    }
+    val snapshot=if(date.isBlank())s else replay
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
         SearchBox(state,{state.select(it);replayDate=""})
-        if(snapshot==null)Panel {Text("正在获取行情");state.errors[state.selected]?.let{Text(it,color=Amber)};Button(onClick={state.refreshNow()}){Text("重试")}}
+        if(date.isNotBlank() && snapshot==null)Panel { Text("正在读取历史快照") }
+        else if(snapshot==null)Panel {Text("正在获取行情");state.errors[state.selected]?.let{Text(it,color=Amber)};Button(onClick={state.refreshNow()}){Text("重试")}}
         else {
             SnapshotHeader(state,snapshot)
             val resets=if(replayDate.isNotBlank())snapshot.recordedResets?:ResetDates()else state.resets(state.selected)
@@ -82,9 +97,12 @@ import java.time.LocalDate
                 }
             }
             if(history) {
+                val dates by produceState(emptyList<String>(),symbol,s?.quote?.time) {
+                    value=withContext(Dispatchers.IO){state.store.savedDates(symbol)}
+                }
                 Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                     FilterChip(replayDate.isBlank(),{replayDate=""},label={Text("最新")})
-                    state.store.savedDates(state.selected).forEach{d->FilterChip(replayDate==d,{replayDate=d},label={Text(d)})}
+                    dates.forEach{d->FilterChip(replayDate==d,{replayDate=d},label={Text(d)})}
                 }
             }
         }

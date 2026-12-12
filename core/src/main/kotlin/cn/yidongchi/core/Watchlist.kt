@@ -15,5 +15,15 @@ object Watchlist {
         else->Board.SZ_MAIN
     }
     fun merge(existing:List<WatchItem>,incoming:List<WatchItem>)=(existing+incoming).distinctBy {it.symbol}
-    fun mergeAlerts(existing:List<AlertItem>,incoming:List<AlertItem>)=(existing+incoming).distinctBy {it.key}.takeLast(200)
+    fun mergeAlerts(existing:List<AlertItem>,incoming:List<AlertItem>):List<AlertItem> {
+        val merged=existing.associateByTo(linkedMapOf()) { it.key }
+        for(alert in incoming) {
+            val old=merged[alert.key]
+            if(old==null || (alert.satisfied && !old.satisfied)) {
+                merged.remove(alert.key)
+                merged[alert.key]=alert
+            }
+        }
+        return merged.values.toList().takeLast(200)
+    }
 }

@@ -2,6 +2,8 @@ package cn.yidongchi.app
 
 import cn.yidongchi.core.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -10,9 +12,28 @@ import java.nio.charset.Charset
 import java.time.LocalDate
 
 class MarketRepository {
+    private val historyLocks=Array(64) { Mutex() }
     private val historyCache=java.util.concurrent.ConcurrentHashMap<String,Pair<Long,List<Bar>>>()
     private val metadataCache=java.util.concurrent.ConcurrentHashMap<String,Stock>()
-    internal fun get(url:String,gbk:Boolean=false,onOpened:(HttpURLConnection)->Unit={}):String {
+    internal suspend fun get(url:String,gbk:Boolean=false,request:((String,Boolean)->String)?=null):String =
+        MarketRequests.run {
+            suspendCancellableCoroutine { continuation ->
+                val connection=java.util.concurrent.atomic.AtomicReference<HttpURLConnection?>()
+                continuation.invokeOnCancellation { connection.get()?.disconnect() }
+                try {
+                    if(!continuation.isActive)return@suspendCancellableCoroutine
+                    val text=request?.invoke(url,gbk)?:read(url,gbk) { opened ->
+                        connection.set(opened)
+                        if(!continuation.isActive)throw CancellationException("行情请求已取消")
+                    }
+                    continuation.resumeWith(Result.success(text))
+                } catch(e:Exception) {
+                    continuation.resumeWith(Result.failure(e))
+                }
+            }
+        }
+
+    private fun read(url:String,gbk:Boolean,onOpened:(HttpURLConnection)->Unit):String {
         val conn=URL(url).openConnection() as HttpURLConnection
         conn.connectTimeout=12_000;conn.readTimeout=15_000
         conn.setRequestProperty("User-Agent","Mozilla/5.0")
@@ -30,11 +51,12 @@ class MarketRepository {
         val q=rawQuote.copy(stock=stock.copy(name=rawQuote.stock.name,excludedFromDeviation=rawQuote.stock.excludedFromDeviation))
         val iq=MarketParser.quote(index,quotes.first {it.contains("v_$index=")})
         if(q.time.toLocalDate()!=iq.time.toLocalDate()) throw EstimateInputError("行情不同步：个股 ${q.time}，指数 ${iq.time}，本次不计算")
-        fun history(s:String):List<Bar> {
-            historyCache[s]?.let {if(System.currentTimeMillis()-it.first<300_000)return it.second}
+        suspend fun history(s:String):List<Bar> = historyLocks[s.hashCode() and 63].withLock {
+            val now=System.nanoTime()
+            historyCache[s]?.let { if(now-it.first<300_000_000_000L)return@withLock it.second }
             val bars=MarketParser.daily(s,get("https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=$s,day,,,120,qfq"))
-            historyCache[s]=System.currentTimeMillis() to bars
-            return bars
+            historyCache[s]=System.nanoTime() to bars
+            bars
         }
         var provider="腾讯公开行情"
         val pair=try {coroutineScope {val a=async {history(symbol)};val b=async {history(index)};a.await() to b.await()}}
@@ -54,7 +76,7 @@ class MarketRepository {
         // 不补造停牌日；有历史停牌或参考价不全时维持条件估算标记。
         MarketSnapshot(q,iq,bars,ix,provider)
     }
-    suspend fun search(text:String):List<Stock> = withContext(Dispatchers.IO) {
+    suspend fun search(text:String):List<Stock> = withContext(Dispatchers.IO + MarketPriority.INTERACTIVE) {
         Watchlist.symbolFrom(text)?.let {return@withContext listOf(Stock(it,it.drop(2),Watchlist.boardFor(it)))}
         val raw=get("https://smartbox.gtimg.cn/s3/?q=${URLEncoder.encode(text,"UTF-8")}&t=all",true).substringAfter("=\"").substringBefore('"')
         val body=Regex("\\\\u([0-9a-fA-F]{4})").replace(raw){it.groupValues[1].toInt(16).toChar().toString()}

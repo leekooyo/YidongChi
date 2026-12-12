@@ -31,4 +31,4 @@ data class Scenario(val name:String="价格不变",val dailyStockPercent:BigDeci
 data class ProjectionDay(val date:LocalDate,val close:BigDecimal,val indexClose:BigDecimal,val analysis:Analysis,val firstTrigger:Boolean,val afterHypotheticalTrigger:Boolean,val directions:DirectionCounts=DirectionCounts(0,0,4))
 data class DirectionCounts(val up:Int,val down:Int,val threshold:Int) {val triggered get()=up>=threshold||down>=threshold}
 data class WatchItem(val symbol:String,val name:String,val group:String="默认",val pinned:Boolean=false,val muted:Boolean=false)
-data class AlertItem(val key:String,val symbol:String,val text:String,val date:LocalDate,val read:Boolean=false)
+data class AlertItem(val key:String,val symbol:String,val text:String,val date:LocalDate,val read:Boolean=false,val satisfied:Boolean=false)

@@ -18,4 +18,11 @@ class WatchlistTest {
         assertEquals(1,Watchlist.mergeAlerts(listOf(a.copy(read=true)),listOf(a)).size)
         assertTrue(Watchlist.mergeAlerts(listOf(a.copy(read=true)),listOf(a)).first().read)
     }
+
+    @Test fun escalationReopensReadAlertAndDoesNotDowngrade() {
+        val near=AlertItem("key","sh600000","接近",java.time.LocalDate.parse("2026-11-09"),true)
+        val hit=near.copy(text="满足",read=false,satisfied=true)
+        assertEquals(hit,Watchlist.mergeAlerts(listOf(near),listOf(hit)).single())
+        assertEquals(hit,Watchlist.mergeAlerts(listOf(hit),listOf(near)).single())
+    }
 }

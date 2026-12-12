@@ -22,18 +22,8 @@ class PoolRepository(private val directory:File,private val request:((String,Boo
         currentCoroutineContext().ensureActive()
         requestGate.withLock {delay((100L-(System.currentTimeMillis()-lastRequest)).coerceAtLeast(0));lastRequest=System.currentTimeMillis()}
         currentCoroutineContext().ensureActive()
-        return suspendCancellableCoroutine {continuation->
-            val connection=java.util.concurrent.atomic.AtomicReference<java.net.HttpURLConnection?>()
-            continuation.invokeOnCancellation{connection.get()?.disconnect()}
-            try {
-                requestCount++
-                val text=if(request!=null)request.invoke(url,gbk)else market.get(url,gbk){opened->
-                    connection.set(opened)
-                    if(!continuation.isActive)throw CancellationException("扫描已暂停")
-                }
-                if(continuation.isActive)continuation.resumeWith(Result.success(text))
-            }catch(e:Exception){if(continuation.isActive)continuation.resumeWith(Result.failure(e))}
-        }
+        requestCount++
+        return market.get(url,gbk,request)
     }
     override suspend fun universe():List<Stock> = withContext(Dispatchers.IO) {
         PoolUniverse.collect {page->PoolCodec.universePage(fetch("https://push2.eastmoney.com/api/qt/clist/get?pn=$page&pz=100&po=1&np=1&fltt=2&invt=2&fid=f12&fs=m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23&fields=f12,f13,f14"))}

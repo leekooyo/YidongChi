@@ -39,4 +39,32 @@ class ForecastModeTest {
         ui.onNodeWithText("连续跌停").performScrollTo().performClick()
         ui.onNodeWithText("情景收盘 9.00").assertExists()
     }
+
+    @Test fun lastKnownDayShortensBothScenariosThenStops() {
+        ui.waitForIdle()
+        if(ui.onAllNodesWithText("开始使用").fetchSemanticsNodes().isNotEmpty())
+            ui.onNodeWithText("开始使用").performClick()
+        val state=ViewModelProvider(ui.activity)[AppState::class.java]
+        ui.waitUntil(35_000){!state.busy}
+        fun show(day:Int)=ui.runOnIdle {
+            state.active=false
+            val workspace=state.workspaces.forecast
+            workspace.flag("compare").value=true
+            workspace.text("mode","固定涨跌").value="固定涨跌"
+            val stock=Stock(workspace.symbol,"跨年测试",Watchlist.boardFor(workspace.symbol))
+            val date=java.time.LocalDate.of(2026,12,day)
+            val dates=generateSequence(date){it.minusDays(1)}.filter(TradingCalendar::isTradingDay).take(31).toList().reversed()
+            val quote=Quote(stock,"10".bd(),"10".bd(),date.atTime(15,0),"10".bd(),"10".bd(),"11".bd(),"9".bd())
+            state.snapshots[workspace.symbol]=MarketSnapshot(quote,quote.copy(price="100".bd(),previousClose="100".bd()),
+                dates.map { Bar(it,"10".bd(),"10".bd()) },dates.map { Bar(it,"100".bd(),"100".bd()) })
+        }
+        show(30)
+        ui.onNodeWithText("推演").performClick()
+        ui.onNodeWithText("本次只推演 1 个交易日",substring=true).assertExists()
+        ui.onNodeWithText("不变情景：10.00").assertExists()
+        ui.onNodeWithText("第10日收盘",substring=true).assertDoesNotExist()
+        show(31)
+        ui.onNodeWithText("尚未收录 2027",substring=true).assertExists()
+        ui.onNodeWithText("不变情景：10.00").assertDoesNotExist()
+    }
 }

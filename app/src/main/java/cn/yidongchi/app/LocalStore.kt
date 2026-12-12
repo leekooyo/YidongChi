@@ -1,6 +1,7 @@
 package cn.yidongchi.app
 
 import android.content.Context
+import android.util.AtomicFile
 import cn.yidongchi.core.*
 import org.json.JSONObject
 import org.json.JSONArray
@@ -11,6 +12,9 @@ class LocalStore(private val context:Context) {
     private val prefs=context.getSharedPreferences("yidongchi",Context.MODE_PRIVATE)
     fun value(key:String,default:String="")=prefs.getString(key,default)?:default
     fun put(key:String,value:String){prefs.edit().putString(key,value).apply()}
+    fun saveResets(symbol:String,normal:String,severe:String) {
+        prefs.edit().putString("normal-$symbol",normal).putString("severe-$symbol",severe).apply()
+    }
     fun watchlist():List<WatchItem> = value("watchlist").takeIf {it.isNotBlank()}?.let {BackupCodec.decode(it).items}?:emptyList()
     fun saveWatchlist(items:List<WatchItem>)=put("watchlist",BackupCodec.encode(BackupData(items)))
     fun acrylic()=AcrylicAppearance.decode(value("acrylic"))
@@ -24,19 +28,35 @@ class LocalStore(private val context:Context) {
         return merged.size
     }
     fun undoImport():Boolean {val f=File(context.filesDir,"before-import.json");if(!f.exists())return false;val d=BackupCodec.decode(f.readText());saveWatchlist(d.items);put("theme",d.theme);for(key in listOf("threshold","large","alert-price","alert-event","alert-data","acrylic"))if(d.settings.has(key))put(key,d.settings.getString(key));return true}
-    fun snapshot(s:MarketSnapshot) {
+    private fun writeSnapshot(name:String,bytes:ByteArray) {
+        val file=AtomicFile(File(context.filesDir,name))
+        val stream=file.startWrite()
+        try {
+            stream.write(bytes)
+            file.finishWrite(stream)
+        } catch(e:Exception) {
+            file.failWrite(stream)
+            throw e
+        }
+    }
+    @Synchronized fun snapshot(s:MarketSnapshot) {
         val symbol=s.quote.stock.symbol
         val obj=JSONObject().put("symbol",symbol).put("quote",quoteJson(s.quote)).put("index",quoteJson(s.indexQuote)).put("bars",barsJson(s.bars)).put("indexBars",barsJson(s.indexBars)).put("provider",s.provider)
             .put("normalReset",value("normal-$symbol")).put("severeReset",value("severe-$symbol")).put("ruleVersion",s.ruleVersion)
             .put("knownEventIds",JSONArray(events().filter {it.symbol==symbol}.map {it.id}))
-        File(context.filesDir,"${s.quote.stock.symbol}-latest.json").writeText(obj.toString())
-        File(context.filesDir,"${s.quote.stock.symbol}-${s.quote.time.toLocalDate()}.json").writeText(obj.toString())
+        val bytes=obj.toString().toByteArray()
+        writeSnapshot("$symbol-latest.json",bytes)
+        writeSnapshot("$symbol-${s.quote.time.toLocalDate()}.json",bytes)
     }
-    fun cached(symbol:String,date:String="latest"):MarketSnapshot? {
-        val file=File(context.filesDir,"$symbol-$date.json");if(!file.exists())return null
-        val o=JSONObject(file.readText())
+    @Synchronized fun cached(symbol:String,date:String="latest"):MarketSnapshot? = try {
+        val file=AtomicFile(File(context.filesDir,"$symbol-$date.json"))
+        val o=JSONObject(file.readFully().decodeToString())
+        require(o.getString("symbol")==symbol)
         val resets=if(o.has("normalReset"))ResetDates(o.optString("normalReset").takeIf {it.isNotBlank()}?.let(LocalDate::parse),o.optString("severeReset").takeIf {it.isNotBlank()}?.let(LocalDate::parse))else null
-        return MarketSnapshot(parseQuote(o.getJSONObject("quote")),parseQuote(o.getJSONObject("index")),parseBars(o.getJSONArray("bars")),parseBars(o.getJSONArray("indexBars")),o.getString("provider"),"本地缓存；历史收益与公告重置需核对。",resets,o.optString("ruleVersion","unknown"))
+        MarketSnapshot(parseQuote(o.getJSONObject("quote")),parseQuote(o.getJSONObject("index")),parseBars(o.getJSONArray("bars")),parseBars(o.getJSONArray("indexBars")),o.getString("provider"),"本地缓存；历史收益与公告重置需核对。",resets,o.optString("ruleVersion","unknown"))
+    } catch(_:Exception) {
+        // A missing or interrupted snapshot must not prevent startup or a fresh request.
+        null
     }
     fun savedDates(symbol:String)=context.filesDir.listFiles().orEmpty().map {it.name.removePrefix("$symbol-").removeSuffix(".json")}.filter {Regex("\\d{4}-\\d{2}-\\d{2}").matches(it)}.distinct().sortedDescending()
     fun events():List<OfficialEvent> {

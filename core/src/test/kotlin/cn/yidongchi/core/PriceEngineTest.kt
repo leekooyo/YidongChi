@@ -70,4 +70,27 @@ class PriceEngineTest {
         val a=PriceEngine.analyze(stock,bars,ix,day,"100".bd())
         assertEquals("6.06",a.levels.first{it.ruleId=="normal"&&it.direction==Direction.UP}.price.toPlainString())
     }
+
+    @Test fun rollingProductsMatchDirectFractionsAcrossSuspensionsAndResets() {
+        val dates=TradingCalendar.nextDays(LocalDate.parse("2026-06-01"),45)
+        val bars=dates.mapIndexedNotNull { i,d ->
+            if(i%7==0)null else Bar(d,(901+i*3).toBigDecimal(),(899+i*3).toBigDecimal())
+        }
+        val index=dates.mapIndexed { i,d -> Bar(d,(3000+i*2).toBigDecimal(),(2999+i*2).toBigDecimal()) }
+        val projected="3141.59".bd()
+        for(reset in listOf(ResetDates(),ResetDates(dates[43],dates[24]))) {
+            val result=PriceEngine.analyze(stock,bars.reversed(),index.reversed(),dates.last(),projected,reset)
+            assertTrue(result.allLevels.isNotEmpty())
+            for(level in result.allLevels) {
+                val window=bars.takeLast(level.sessions)
+                val ix=index.filter { it.date>=level.start }.map { if(it.date==dates.last())it.copy(close=projected) else it }
+                val base=ExactRatio.from(bars.last().previousClose)/ExactRatio.growth(window.dropLast(1))
+                val raw=base*(ExactRatio.growth(ix)+ExactRatio.from(level.threshold))
+                assertEquals(raw.quote(stock.tick,level.direction),level.price)
+                assertEquals(base.decimal(),level.basePrice)
+                assertEquals(ix.first().previousClose,level.indexStart)
+                assertEquals(PriceEngine.deviation(window,ix),level.deviation)
+            }
+        }
+    }
 }

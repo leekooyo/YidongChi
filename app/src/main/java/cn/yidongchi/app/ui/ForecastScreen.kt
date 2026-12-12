@@ -59,30 +59,34 @@ import cn.yidongchi.core.*
         val resets=state.resets(symbol)
         val events=state.events.filter{it.symbol==symbol}
         val result=remember(s,mode,stockChange,indexChange,pathText,indexPath,reset,resets,events) {
-            runCatching {Projection.project(s.quote.stock,s.bars,s.indexBars,scenario.getOrThrow(),resets=resets,events=events)}
+            runCatching {
+                val count=TradingCalendar.forecastDays(s.quote.time.toLocalDate()).size
+                Projection.project(s.quote.stock,s.bars,s.indexBars,scenario.getOrThrow(),count,resets,events)
+            }
         }
         val days=result.getOrNull()
         if(days==null)Panel {Text(when(val e=result.exceptionOrNull()){is NumberFormatException->"请输入有效涨跌幅";is EstimateInputError->e.message!!;else->"数据缺失或行情无效，暂不能推演"},color=Amber)}
         else {
             val first=days.firstOrNull {it.analysis.levels.any {l->l.ruleId!="normal"&&l.satisfied}||it.directions.triggered}
             Panel {
+                if(days.size<10)Text("交易日历仅覆盖至 ${days.last().date}，本次只推演 ${days.size} 个交易日，后续日期未计算。",color=Amber)
                 Pill(ThresholdCopy.forecastSummary(first?.date,days.map {it.analysis.status}),MaterialTheme.colorScheme.primary)
                 Text("$mode · ${ForecastInputs.indexSummary(scenario.getOrThrow())}",fontWeight=FontWeight.SemiBold)
                 FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                    listOf("首日收盘" to days.first(),"第10日收盘" to days.last()).forEach {(label,d)->
+                    listOf("首日收盘" to days.first(),"第${days.size}日收盘" to days.last()).distinctBy { it.second.date }.forEach {(label,d)->
                         Column { Note("$label · 较起点")
                             Text("${ForecastInputs.arrow(d.close,s.quote.price)} ${d.close.money()}",fontSize=28.sp,fontWeight=FontWeight.Bold,color=trendColor(d.close.compareTo(s.quote.price)))
                         }
                     }
                 }
                 val lineColor=trendColor(days.last().close.compareTo(s.quote.price))
-                Canvas(Modifier.fillMaxWidth().height(70.dp)) {
+                if(days.size>1)Canvas(Modifier.fillMaxWidth().height(70.dp)) {
                     val values=days.map{it.close.toFloat()};val low=values.min();val span=(values.max()-low).coerceAtLeast(.01f);val p=Path()
                     values.forEachIndexed{i,v->val x=i*size.width/(values.size-1);val y=size.height-(v-low)/span*(size.height-8);if(i==0)p.moveTo(x,y)else p.lineTo(x,y)}
                     drawPath(p,lineColor,style=androidx.compose.ui.graphics.drawscope.Stroke(4f))
                 }
             }
-            val b=if(compare)remember(s,resets){Projection.project(s.quote.stock,s.bars,s.indexBars,Scenario("情景B"),resets=resets)}else null
+            val b=if(compare)remember(s,resets){Projection.project(s.quote.stock,s.bars,s.indexBars,Scenario("情景B"),count=days.size,resets=resets)}else null
             days.forEachIndexed {i,d->
                 var detail by remember(d.date){mutableStateOf(false)}
                 Panel {

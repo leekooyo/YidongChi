@@ -44,13 +44,27 @@ object PoolCodec {
         val indices=JSONObject();batch.basis.indices.forEach{(s,b)->indices.put(s,JSONArray(b.map{bar(it)}))}
         val results=JSONObject()
         batch.outcomes.forEach{(s,o)->results.put(s,outcome(o))}
-        return JSONObject().put("schema",1).put("time",batch.basis.time).put("provider",batch.basis.provider).put("indices",indices).put("universe",JSONArray(batch.universe.map{stock(it)})).put("outcomes",results).toString()
+        val inputs=batch.resetInputs?.let { resets ->
+            JSONObject().apply {
+                resets.forEach { (symbol, dates) ->
+                    put(symbol,JSONObject().put("normal",dates.normal?.toString()).put("severe",dates.severe?.toString()))
+                }
+            }
+        }
+        return JSONObject().put("schema",1).put("rebuilding",batch.rebuilding).put("resetInputs",inputs).put("time",batch.basis.time).put("provider",batch.basis.provider).put("indices",indices).put("universe",JSONArray(batch.universe.map{stock(it)})).put("outcomes",results).toString()
     }
     fun decode(text:String):PoolBatch {
         val j=JSONObject(text);require(j.getInt("schema")==1){"股票池缓存版本不兼容"}
         val ix=j.getJSONObject("indices");val indices=ix.keys().asSequence().associateWith{s->val a=ix.getJSONArray(s);(0 until a.length()).map{bar(a.getJSONArray(it))}}
         val universe=j.getJSONArray("universe").let{a->(0 until a.length()).map{stock(a.getJSONObject(it))}}
         val outcomes=j.getJSONObject("outcomes").let{all->all.keys().asSequence().associateWith{s->outcome(all.getJSONObject(s))}}
-        return PoolBatch(PoolBasis(LocalDateTime.parse(j.getString("time")),indices,j.getString("provider")),universe,outcomes)
+        val inputs=j.optJSONObject("resetInputs")?.let { obj ->
+            obj.keys().asSequence().associateWith { symbol ->
+                val dates=obj.getJSONObject(symbol)
+                fun date(key:String)=dates.optString(key).takeIf { it.isNotBlank() }?.let(LocalDate::parse)
+                ResetDates(date("normal"),date("severe"))
+            }
+        }
+        return PoolBatch(PoolBasis(LocalDateTime.parse(j.getString("time")),indices,j.getString("provider")),universe,outcomes,j.optBoolean("rebuilding"),inputs)
     }
 }

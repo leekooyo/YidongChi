@@ -6,8 +6,6 @@ import androidx.lifecycle.viewModelScope
 import androidx.compose.runtime.*
 import cn.yidongchi.core.*
 import kotlinx.coroutines.*
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import java.math.BigDecimal
 import java.time.LocalDate
 
@@ -42,90 +40,47 @@ class AppState @JvmOverloads constructor(
     var filter by mutableStateOf("全部")
     var warningsAll by mutableStateOf(store.value("warnings-all","false")=="true");private set
     var active by mutableStateOf(true)
-    private val poolDirectory=java.io.File(app.filesDir,"pool")
-    var todayPoolBatch by mutableStateOf<PoolBatch?>(null);private set
-    var todayPoolProgress by mutableStateOf(CloseProgress(""));private set
-    var todayPoolError by mutableStateOf("");private set
-    var poolUpdatingToday by mutableStateOf(false);private set
-    var poolProgress by mutableStateOf(CloseProgress(""));private set
-    var poolBatch by mutableStateOf<PoolBatch?>(null)
-    var poolRunning by mutableStateOf(false);private set
-    var poolLoading by mutableStateOf(true);private set
-    var poolError by mutableStateOf("");private set
-    private var poolJob:Job?=null
+    private val pools=PoolController(viewModelScope,java.io.File(app.filesDir,"pool"),poolHistory,closeSource,marketNow,::resets)
+    internal var poolBatch:PoolBatch?
+        get()=pools.poolBatch
+        set(value){ pools.poolBatch=value }
+    val todayPoolBatch get()=pools.todayPoolBatch
+    val todayPoolProgress get()=pools.todayPoolProgress
+    val todayPoolError get()=pools.todayPoolError
+    val poolUpdatingToday get()=pools.poolUpdatingToday
+    val poolProgress get()=pools.poolProgress
+    val poolRunning get()=pools.poolRunning
+    val poolLoading get()=pools.poolLoading
+    val poolError get()=pools.poolError
     private val loading=mutableSetOf<String>()
     private val eventsFetched=mutableSetOf<String>()
     private val searchJobs=mutableMapOf<String,Job>()
     private val eventsLoading=mutableSetOf<String>()
     init {
-        workspaces.all.map{it.symbol}.distinct().forEach{symbol->store.cached(symbol)?.let{snapshots[symbol]=it}};viewModelScope.launch {refresh()}
-        viewModelScope.launch {
-            try {
-                poolProgress=CloseProgress("导入已有缓存")
-                val loaded=withContext(Dispatchers.IO) {
-                    LegacyPoolImport(poolDirectory,poolHistory).restore {cached->withContext(Dispatchers.Main){poolBatch=cached}}
-                    poolHistory.complete() to poolHistory.pending()
-                }
-                poolBatch=loaded.first?:loaded.second
-                poolProgress=CloseProgress(if(loaded.second!=null)"有未完成更新"else "",loaded.second)
-            }catch(e:CancellationException){throw e}
-            catch(e:Exception){poolError="暂时无法读取历史行情，更新时将重试"}
-            finally{poolLoading=false}
-        }
+        workspaces.all.map { it.symbol }.distinct().forEach(::restoreLatest)
+        viewModelScope.launch { refresh() }
     }
-    fun startPool(newBatch:Boolean=false,retry:Boolean=false,rebuild:Boolean=false,today:Boolean=false) {
-        if(poolRunning||poolLoading)return
-        poolUpdatingToday=today
-        poolRunning=true
-        if(today)todayPoolError="" else poolError=""
-        fun reportError(message:String) {
-            if(today)todayPoolError=message else poolError=message
-        }
-        poolJob=viewModelScope.launch {
-            try {
-                val result=withContext(Dispatchers.IO) {
-                    LegacyPoolImport(poolDirectory,poolHistory).run()
-                    AfterCloseUpdater(closeSource,poolHistory,marketNow).update(::resets,force=newBatch,rebuild=rebuild,today=today) {p->
-                        withContext(Dispatchers.Main) {
-                            if(today) {
-                                todayPoolProgress=p
 
-                            } else {
-                                poolProgress=p
-                                if(poolBatch?.complete!=true&&p.batch!=null)poolBatch=p.batch
-                            }
-                        }
-                    }
-                }
-                if(today) {
-                    // The displayed time and rows belong to one published snapshot.
-                    if(result.failures.isEmpty()||todayPoolBatch==null)todayPoolBatch=result
-                } else if(result.complete)poolBatch=result
-                if(result.failures.isNotEmpty())reportError("${result.failures.size} 只更新失败，点击更新可重试")
-            }catch(e:CancellationException){
-                if(today)todayPoolProgress=todayPoolProgress.copy(stage="已停止")
-                else poolProgress=poolProgress.copy(stage="已暂停，可继续更新")
-                throw e
-            }
-            catch(e:Exception){reportError(if(e is CalendarUnavailable)e.message!! else when(e.message) {
-                "缺少当天候选名单，请在收盘后更新明日池" -> e.message!!
-                "收盘行情尚未就绪，请稍后更新" -> e.message!!
-                else -> "行情更新失败，请稍后重试"
-            })}
-            finally{poolRunning=false}
-        }
-    }
-    fun pausePool(){poolJob?.cancel()}
+    fun startPool(newBatch:Boolean=false,rebuild:Boolean=false,today:Boolean=false) =
+        pools.startPool(newBatch,rebuild,today)
+    fun pausePool()=pools.pausePool()
     fun openPoolStock(symbol:String,today:Boolean=false) {
         select(symbol)
         workspaces.calculation.flag("next-day").value=!today
         workspaces.calculation.text("index","0","index-$symbol").value="0"
     }
     fun setting(key:String,value:String) {store.put(key,value);when(key){"theme"->theme=value;"large"->large=value=="true";"threshold"->threshold=value}}
+    private fun restoreLatest(symbol:String) {
+        if(symbol in snapshots)return
+        viewModelScope.launch {
+            val cached=withContext(Dispatchers.IO) { store.cached(symbol) }
+            if(cached!=null && symbol !in snapshots)snapshots[symbol]=cached
+        }
+    }
     fun select(symbol:String,workspace:StockWorkspace=workspaces.calculation) {
         workspace.select(symbol)
-        if(symbol !in snapshots)store.cached(symbol)?.let {snapshots[symbol]=it}
-        viewModelScope.launch {load(symbol)}
+        restoreLatest(symbol)
+        viewModelScope.launch(MarketPriority.INTERACTIVE) {load(symbol)}
     }
     fun search(text:String,workspace:StockWorkspace=workspaces.calculation) {
         workspace.query(text);searchJobs[workspace.key]?.cancel()
@@ -135,27 +90,46 @@ class AppState @JvmOverloads constructor(
     fun setWarningScope(all:Boolean){warningsAll=all;store.put("warnings-all",all.toString())}
     fun warningSymbols()=workspaces.warningSymbols(watches,warningsAll)
     fun ensureWarningData(symbols:List<String>) {viewModelScope.launch {
-        val gate=Semaphore(3)
-        coroutineScope{symbols.distinct().map{symbol->launch{gate.withPermit{
+        refreshSymbols(symbols,setOf(workspaces.warnings.symbol)) { symbol ->
             if(symbol !in snapshots)load(symbol)
             else if("$symbol-${snapshots.getValue(symbol).quote.time.toLocalDate()}" !in eventsFetched)loadEvents(symbol)
-        }}}.joinAll()}
+        }
     }}
-    fun refreshStock(symbol:String){viewModelScope.launch{load(symbol)}}
+    fun refreshStock(symbol:String){viewModelScope.launch(MarketPriority.INTERACTIVE){load(symbol)}}
     fun add(stock:Stock) {watches=Watchlist.merge(watches,listOf(WatchItem(stock.symbol,stock.name)));store.saveWatchlist(watches);message="已加入自选"}
     fun update(item:WatchItem) {watches=watches.map {if(it.symbol==item.symbol)item else it};store.saveWatchlist(watches)}
     fun remove(symbol:String) {watches=watches.filter {it.symbol!=symbol};store.saveWatchlist(watches)}
     fun move(symbol:String,offset:Int) {val list=watches.toMutableList();val i=list.indexOfFirst {it.symbol==symbol};val j=i+offset;if(i>=0&&j in list.indices){val item=list.removeAt(i);list.add(j,item);watches=list;store.saveWatchlist(watches)}}
-    suspend fun refresh() {if(busy)return;busy=true;try {val gate=Semaphore(3);coroutineScope {(workspaces.all.map{it.symbol}+watches.map {it.symbol}).distinct().map {launch {gate.withPermit {load(it)}}}.joinAll()}} finally {busy=false}}
+    suspend fun refresh() {
+        if(busy)return
+        busy=true
+        try {
+            val visible=workspaces.all.map { it.symbol }.toSet()
+            refreshSymbols(visible.toList()+watches.map { it.symbol },visible,::load)
+        } finally { busy=false }
+    }
     fun refreshNow() {viewModelScope.launch {refresh()}}
     private suspend fun load(symbol:String) {
         if(!loading.add(symbol))return
-        try {val s=repository.load(symbol);snapshots[symbol]=s;errors.remove(symbol);withContext(Dispatchers.IO){store.snapshot(s)};evaluate(s);if("$symbol-${s.quote.time.toLocalDate()}" !in eventsFetched)loadEvents(symbol)}
-        catch(e:Exception) {if(e is CancellationException)throw e;errors[symbol]=if(e is EstimateInputError)e.message!! else "行情读取失败，请重试";if(symbol !in snapshots)store.cached(symbol)?.let {snapshots[symbol]=it};if(store.value("alert-data","true")=="true"){val day=java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));alerts=Watchlist.mergeAlerts(alerts,listOf(AlertItem("missing-$symbol-$day",symbol,"${symbol.drop(2)} 数据缺失：${errors[symbol]}",day)))}}
+        try {val s=repository.load(symbol);snapshots[symbol]=s;errors.remove(symbol);evaluate(s)
+            try {
+                withContext(Dispatchers.IO){store.snapshot(s)}
+            } catch(e:CancellationException) {
+                throw e
+            } catch(_:Exception) {
+                message="已获取行情，但未能保存本地快照"
+            }
+            if("$symbol-${s.quote.time.toLocalDate()}" !in eventsFetched)loadEvents(symbol)}
+        catch(e:Exception) {if(e is CancellationException)throw e;errors[symbol]=if(e is EstimateInputError)e.message!! else "行情读取失败，请重试";restoreLatest(symbol);if(store.value("alert-data","true")=="true"){val day=java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));alerts=Watchlist.mergeAlerts(alerts,listOf(AlertItem("missing-$symbol-$day",symbol,"${symbol.drop(2)} 数据缺失：${errors[symbol]}",day)))}}
         finally {loading.remove(symbol)}
     }
     fun resets(symbol:String)=ResetDates(store.value("normal-$symbol").takeIf {it.isNotBlank()}?.let(LocalDate::parse),store.value("severe-$symbol").takeIf {it.isNotBlank()}?.let(LocalDate::parse))
-    fun setResets(normal:String,severe:String) {for(s in listOf(normal,severe))if(s.isNotBlank())LocalDate.parse(s);store.put("normal-$selected",normal);store.put("severe-$selected",severe);message="已保存重置起算日；计算按此条件更新"}
+    fun setResets(normal:String,severe:String) {
+        for(value in listOf(normal,severe))if(value.isNotBlank())LocalDate.parse(value)
+        store.saveResets(selected,normal,severe)
+        pools.invalidate()
+        message="已保存重置起算日"
+    }
     fun analysis(s:MarketSnapshot,indexChange:BigDecimal=BigDecimal.ZERO,resetOverride:ResetDates?=null)=PriceEngine.analyze(s.quote.stock,s.bars,s.indexBars,s.quote.time.toLocalDate(),s.indexQuote.price.multiply(BigDecimal.ONE.add(indexChange.movePointLeft(2))),resetOverride?:resets(s.quote.stock.symbol))
     private fun evaluate(s:MarketSnapshot) {
         if(watches.firstOrNull {it.symbol==s.quote.stock.symbol}?.muted==true)return
@@ -173,10 +147,10 @@ class AppState @JvmOverloads constructor(
         if(a.status!=AnalysisStatus.AVAILABLE)return
         val t=threshold.toBigDecimalOrNull()?:BigDecimal.ONE
         val hits=a.levels.filter {it.satisfied||it.reachable&&it.price.subtract(a.current).abs().ratio(a.current).movePointRight(2)<=t}
-        val incoming=hits.map {val key="${s.quote.stock.symbol}-${it.ruleId}-${it.direction}-${it.end}-${it.start}";AlertItem(key,s.quote.stock.symbol,"${s.quote.stock.name} · ${it.label}${if(it.direction==Direction.UP)"上行" else "下行"}：${if(it.satisfied)"若按当前行情收盘满足条件" else "接近条件临界价"} ${it.price}",it.end,store.value("read-$key")=="true")}
+        val incoming=hits.map {val key="${s.quote.stock.symbol}-${it.ruleId}-${it.direction}-${it.end}-${it.start}";AlertItem(key,s.quote.stock.symbol,"${s.quote.stock.name} · ${it.label}${if(it.direction==Direction.UP)"上行" else "下行"}：${if(it.satisfied)"若按当前行情收盘满足条件" else "接近条件临界价"} ${it.price}",it.end,store.value("read-$key")==if(it.satisfied)"satisfied" else "true",satisfied=it.satisfied)}
         alerts=Watchlist.mergeAlerts(alerts,incoming)
     }
-    fun readAlert(a:AlertItem){store.put("read-${a.key}","true");alerts=alerts.map {if(it.key==a.key)it.copy(read=true) else it}}
+    fun readAlert(a:AlertItem){store.put("read-${a.key}",if(a.satisfied)"satisfied" else "true");alerts=alerts.map {if(it.key==a.key)it.copy(read=true) else it}}
     suspend fun loadEvents(symbol:String=selected) {
         val s=snapshots[symbol]?:return
         if(!eventsLoading.add(symbol))return
@@ -191,6 +165,5 @@ class AppState @JvmOverloads constructor(
     fun recent(s:MarketSnapshot)=s.recent(events)
     fun import(text:String) {val count=store.import(text);watches=store.watchlist();acrylic=store.acrylic();theme=store.value("theme","system");large=store.value("large","false")=="true";threshold=store.value("threshold","1");message="备份已合并，共 $count 只自选"}
     fun undoImport(){if(store.undoImport()){watches=store.watchlist();acrylic=store.acrylic();theme=store.value("theme","system");large=store.value("large","false")=="true";threshold=store.value("threshold","1");message="已恢复导入前自选与设置"}else message="暂无可恢复备份"}
-    fun historySnapshot(date:String):MarketSnapshot?=store.cached(selected,date)
     fun clearHistory(){workspaces.clearHistory()}
 }

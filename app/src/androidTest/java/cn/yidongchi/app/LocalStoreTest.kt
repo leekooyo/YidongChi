@@ -44,4 +44,12 @@ class LocalStoreTest {
         assertEquals(LocalDate.parse("2026-11-02"),saved.recordedResets?.normal)
         assertEquals("2026-07-06-v1",saved.ruleVersion)
     }
+
+    @Test fun damagedSnapshotIsACacheMiss() {
+        val base=InstrumentationRegistry.getInstrumentation().targetContext
+        val local=store("damaged")
+        val directory=File(base.cacheDir,"test-damaged").apply { mkdirs() }
+        File(directory,"sz002086-latest.json").writeText("{")
+        assertNull(local.cached("sz002086"))
+    }
 }

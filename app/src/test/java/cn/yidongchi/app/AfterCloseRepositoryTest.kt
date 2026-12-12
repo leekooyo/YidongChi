@@ -44,4 +44,38 @@ class AfterCloseRepositoryTest {
         assertEquals(1,source.requestCount);assertEquals(1,urls.size)
         assertEquals(100,urls.single().substringAfter("q=").split(',').size)
     }
+
+    @Test fun cooldownOnlyAppliesToTransportFailures() {
+        var time=0L
+        val health=HistoryHealth { time }
+        health.failure(IllegalArgumentException("个股日线未更新"))
+        assertTrue(health.available())
+        health.failure(java.io.IOException())
+        assertFalse(health.available())
+        time=59_999_999_999L
+        assertFalse(health.available())
+        time++
+        assertTrue(health.available())
+        health.success()
+        assertTrue(health.available())
+    }
+
+    @Test fun alternateFailureImmediatelyReprobesPrimaryAndRestoresIt()=runBlocking {
+        val order=mutableListOf<String>()
+        val source=AfterCloseRepository(Files.createTempDirectory("recovery").toFile()) { url,_ ->
+            if(url.contains("fqkline")) {
+                order+="primary"
+                """{"data":{"sz002086":{"qfqday":[["2026-11-06","4","4.1","4.1","4"],["2026-11-09","4.1","4.2","4.2","4.1"]]}}}"""
+            } else {
+                order+="alternate"
+                throw java.io.IOException("offline")
+            }
+        }
+        source.historyHealth.failure(java.io.IOException())
+        val listed=stock.copy(listedOn=LocalDate.parse("2007-02-05"))
+        assertEquals("tencent",source.repair(listed,quote,date).provider)
+        assertTrue(source.historyHealth.available())
+        assertEquals("tencent",source.repair(listed,quote,date).provider)
+        assertEquals(listOf("alternate","primary","primary"),order)
+    }
 }

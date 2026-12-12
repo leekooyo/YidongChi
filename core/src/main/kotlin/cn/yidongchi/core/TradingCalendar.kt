@@ -18,6 +18,20 @@ object TradingCalendar {
     fun requireKnown(date:LocalDate) { if(!supported(date)) throw CalendarUnavailable(date.year) }
     fun isTradingDay(date:LocalDate)=supported(date) && date.dayOfWeek!=DayOfWeek.SATURDAY &&
             date.dayOfWeek!=DayOfWeek.SUNDAY && date !in holidays.getValue(date.year)
+    /** Only the forecast UI may display a shorter horizon. Exact-date callers stay strict. */
+    fun forecastDays(after:LocalDate,count:Int=10):List<LocalDate> {
+        require(count>0)
+        requireKnown(after)
+        val days=mutableListOf<LocalDate>()
+        var date=after
+        while(days.size<count) {
+            date=date.plusDays(1)
+            if(!supported(date) && days.isNotEmpty())break
+            requireKnown(date)
+            if(isTradingDay(date))days+=date
+        }
+        return days
+    }
     fun nextDays(after:LocalDate,count:Int):List<LocalDate> {
         require(count>=0)
         val result=mutableListOf<LocalDate>();var d=after

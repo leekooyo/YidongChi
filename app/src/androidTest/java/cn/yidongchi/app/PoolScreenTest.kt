@@ -49,6 +49,10 @@ class PoolScreenTest {
         var wasWatched=false
         ui.runOnIdle {
             state.active=false
+            // The calculation controls require a snapshot. Keep navigation independent of live HTTP and prior installs.
+            val quote=Quote(stock,"19".bd(),"10".bd(),day.atTime(15,0),"19".bd(),"10".bd(),"11".bd(),"9".bd())
+            val benchmark=quote.copy(stock=Stock("sz399107","指数",Board.SZ_MAIN),price="100".bd(),previousClose="100".bd())
+            state.snapshots[stock.symbol]=MarketSnapshot(quote,benchmark,listOf(Bar(day,"19".bd(),"10".bd())),index)
             wasWatched=state.watches.any{it.symbol==stock.symbol}
             state.poolBatch=PoolBatch(PoolBasis(LocalDateTime.parse("2026-11-06T15:00:00"),mapOf("sz399107" to index,"sh000002" to index)),listOf(stock,down),mapOf(stock.symbol to PoolOutcome(upResult),down.symbol to PoolOutcome(downResult)))
         }

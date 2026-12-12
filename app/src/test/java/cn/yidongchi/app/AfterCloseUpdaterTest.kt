@@ -120,4 +120,96 @@ class AfterCloseUpdaterTest {
         assertTrue(result.complete);assertEquals(1,result.exclusions.size);assertEquals(0,source.repairs)
         assertEquals(day.minusDays(3),store.history(stock.symbol)!!.bars.last().date)
     }
+
+    @Test fun changedResetRecalculatesWithoutDownloadingSameDayQuotes()=runBlocking {
+        val source=Source().apply { quoteOverride=raw(stock,day).replace("~4.1~","~8.1~") }
+        val updater=AfterCloseUpdater(source,seed())
+        assertEquals(1,updater.update({ResetDates()}){}.rows.size)
+        val reset=ResetDates(severe=TradingCalendar.nextDays(day,1).single())
+        val changed=updater.update({reset}){}
+        assertTrue(changed.complete)
+        assertTrue(changed.rows.isEmpty())
+        assertEquals(1,source.batches)
+        assertEquals(1,source.universes)
+        assertEquals(reset,PoolCodec.decode(PoolCodec.encode(changed)).resetInputs?.get(stock.symbol))
+        assertEquals(1,updater.update({ResetDates()}){}.rows.size)
+    }
+
+    @Test fun pausedRebuildRetainsModeAcrossRestart()=runBlocking {
+        val source=Source()
+        val store=seed()
+        val job=launch {
+            AfterCloseUpdater(source,store).update({ResetDates()},force=true,rebuild=true) {
+                if(it.stage=="本地计算")cancel()
+            }
+        }
+        job.join()
+        assertTrue(job.isCancelled)
+        assertTrue(PoolCodec.decode(PoolCodec.encode(store.pending()!!)).rebuilding)
+        val result=AfterCloseUpdater(source,store).update({ResetDates()}){}
+        assertTrue(result.complete)
+        assertEquals(1,source.repairs)
+        assertEquals(1,source.batches)
+        assertFalse(result.rebuilding)
+    }
+
+    @Test fun resetChangeDuringCalculationCannotPublishMixedBatch()=runBlocking {
+        val source=Source()
+        val store=seed()
+        val updater=AfterCloseUpdater(source,store)
+        var reset=ResetDates()
+        val initial=updater.update({reset}){}
+        source.afterQuotes={ reset=ResetDates(severe=day) }
+        val failure=runCatching { updater.update({reset},force=true){} }.exceptionOrNull()
+        assertEquals("重置日期已修改，请继续更新",failure?.message)
+        assertEquals(initial,store.complete())
+        assertNotNull(store.pending())
+        val resumed=updater.update({reset}){}
+        assertEquals(reset,resumed.resetInputs?.get(stock.symbol))
+        assertEquals(2,source.batches)
+        assertNull(store.pending())
+    }
+    @Test fun oldCacheWithUnknownInputsIsRecalculatedOnlyOnce()=runBlocking {
+        val source=Source()
+        val store=seed()
+        val updater=AfterCloseUpdater(source,store)
+        val batch=updater.update({ResetDates()}){}
+        val legacy=org.json.JSONObject(PoolCodec.encode(batch))
+        legacy.remove("resetInputs")
+        legacy.remove("rebuilding")
+        val restored=PoolCodec.decode(legacy.toString())
+        assertNull(restored.resetInputs)
+        store.begin(restored)
+        store.finish(restored)
+        val newBatch=updater.update({ResetDates()}){}
+        assertTrue(newBatch.resetInputs!!.isEmpty())
+        assertEquals(1,source.batches)
+        assertEquals(newBatch,updater.update({ResetDates()}){})
+    }
+
+    @Test fun fullSizeOfflineScanKeepsCheckpointsAndReusesSameDayQuotes()=runBlocking {
+        val stocks=(1..5563).map { stock.copy(symbol="sz"+it.toString().padStart(6,'0')) }
+        val source=Source(stocks)
+        val store=seed(stocks)
+        val dates=TradingCalendar.nextDays(LocalDate.parse("2026-09-01"),60).filter { it<day }
+        store.write(store.histories.values.map { series ->
+            val price=series.bars.last().close
+            HistoryWrite(series.copy(bars=dates.map { Bar(it,price,price) }),true)
+        })
+        val updater=AfterCloseUpdater(source,store)
+        var first:PoolBatch?=null
+        val started=System.nanoTime()
+        val result=updater.update({ResetDates()}) { progress ->
+            if(first==null && progress.batch?.processed==100)first=progress.batch
+        }
+        val elapsed=(System.nanoTime()-started)/1_000_000
+        println("offline market: stocks=${result.processed}, batches=${source.batches}, repairs=${source.repairs}, ms=$elapsed")
+        assertEquals(100,first!!.processed)
+        assertTrue(result.complete)
+        assertEquals(5563,result.processed)
+        assertEquals(56,source.batches)
+        assertEquals(0,source.repairs)
+        assertEquals(result,updater.update({ResetDates()}){})
+        assertEquals(56,source.batches)
+    }
 }
